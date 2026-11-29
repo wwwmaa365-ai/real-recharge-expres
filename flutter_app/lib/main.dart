@@ -12,6 +12,9 @@ void main() {
   runApp(const RechargeExpresApp());
 }
 
+/// Alias for default Flutter widget_test.dart scaffolding (`MyApp`)
+typedef MyApp = RechargeExpresApp;
+
 class RechargeExpresApp extends StatefulWidget {
   const RechargeExpresApp({super.key});
 

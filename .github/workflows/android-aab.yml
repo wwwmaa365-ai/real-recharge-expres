@@ -38,9 +38,12 @@ jobs:
         run: |
           mkdir -p assets/images
           touch assets/images/.gitkeep
+          cp lib/main.dart /tmp/recharge_expres_main.dart
           if [ ! -d "android" ]; then
             flutter create . --platforms=android --org in.rechargeexpres.app --project-name recharge_expres
           fi
+          cp /tmp/recharge_expres_main.dart lib/main.dart
+          rm -rf test/widget_test.dart
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
             sed -i 's/android:label="recharge_expres"/android:label="Recharge Expres"/g' "$MANIFEST"

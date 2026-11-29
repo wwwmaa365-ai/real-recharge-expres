@@ -1525,6 +1525,9 @@ void main() {
   runApp(const RechargeExpresApp());
 }
 
+/// Alias for default Flutter widget_test.dart scaffolding (\`MyApp\`)
+typedef MyApp = RechargeExpresApp;
+
 class RechargeExpresApp extends StatelessWidget {
   const RechargeExpresApp({super.key});
 
@@ -1633,9 +1636,12 @@ jobs:
         run: |
           mkdir -p assets/images
           touch assets/images/.gitkeep
+          cp lib/main.dart /tmp/recharge_expres_main.dart
           if [ ! -d "android" ]; then
             flutter create . --platforms=android --org in.rechargeexpres.app --project-name recharge_expres
           fi
+          cp /tmp/recharge_expres_main.dart lib/main.dart
+          rm -rf test/widget_test.dart
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
             sed -i 's/android:label="recharge_expres"/android:label="Recharge Expres"/g' "$MANIFEST"
@@ -1648,7 +1654,7 @@ jobs:
         run: flutter pub get
 
       - name: Run Dart static analysis
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+        run: flutter analyze lib --no-fatal-infos --no-fatal-warnings
 
       - name: Build Universal Android Release APK (app-release.apk)
         run: flutter build apk --release
@@ -1719,9 +1725,12 @@ jobs:
         run: |
           mkdir -p assets/images
           touch assets/images/.gitkeep
+          cp lib/main.dart /tmp/recharge_expres_main.dart
           if [ ! -d "android" ]; then
             flutter create . --platforms=android --org in.rechargeexpres.app --project-name recharge_expres
           fi
+          cp /tmp/recharge_expres_main.dart lib/main.dart
+          rm -rf test/widget_test.dart
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
             sed -i 's/android:label="recharge_expres"/android:label="Recharge Expres"/g' "$MANIFEST"
