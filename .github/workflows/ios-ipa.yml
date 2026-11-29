@@ -1,0 +1,43 @@
+name: iOS IPA Build (Recharge Expres)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ios-ipa:
+    name: Build Unsigned iOS IPA on macOS Runner
+    runs-on: macos-14
+    defaults:
+      run:
+        working-directory: flutter_app
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.0'
+          channel: 'stable'
+          cache: true
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      - name: Build iOS Release Archive (No Codesign for CI Validation)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package Runner.app into IPA Payload
+        run: |
+          mkdir -p build/ios/ipa/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
+          cd build/ios/ipa
+          zip -r RechargeExpres-iOS.ipa Payload
+
+      - name: Upload iOS IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: recharge-expres-ios-ipa
+          path: flutter_app/build/ios/ipa/RechargeExpres-iOS.ipa
+          if-no-files-found: error

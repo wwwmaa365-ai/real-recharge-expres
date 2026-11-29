@@ -1,0 +1,6 @@
+{
+  "name": "Recharge Expres",
+  "description": "Indian Mobile Recharge, DTH, Utility Bill Payment, Retailer Commission & Wallet Ledger Application with Flutter Project Structure & Live Database.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

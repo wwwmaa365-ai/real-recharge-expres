@@ -1,0 +1,607 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Customer or Retailer account profile and wallet ledger summary",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Full name of the customer or retailer",
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified user email address",
+          "maxLength": 150
+        },
+        "phone": {
+          "type": "string",
+          "description": "10-digit Indian mobile number",
+          "maxLength": 15,
+          "pattern": "^[0-9+\\- ]+$"
+        },
+        "role": {
+          "type": "string",
+          "description": "Account role",
+          "enum": ["customer", "retailer", "admin"]
+        },
+        "walletBalance": {
+          "type": "number",
+          "description": "Current wallet balance in INR"
+        },
+        "commissionEarned": {
+          "type": "number",
+          "description": "Total retailer commission earned in INR"
+        },
+        "kycStatus": {
+          "type": "string",
+          "description": "KYC verification state",
+          "enum": ["verified", "pending", "unsubmitted"]
+        },
+        "referralCode": {
+          "type": "string",
+          "description": "Unique referral code for rewards",
+          "maxLength": 24
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Account creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last account update timestamp"
+        }
+      },
+      "required": ["uid", "displayName", "email", "phone", "role", "walletBalance", "commissionEarned", "kycStatus", "referralCode", "createdAt", "updatedAt"]
+    },
+    "TransactionRecord": {
+      "title": "TransactionRecord",
+      "description": "Mobile recharge, DTH, utility bill payment, or wallet ledger entry",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "txnRef": {
+          "type": "string",
+          "description": "Unique transaction reference ID",
+          "maxLength": 64
+        },
+        "category": {
+          "type": "string",
+          "description": "Service category",
+          "enum": ["mobile", "dth", "electricity", "water", "gas", "broadband", "fastag", "wallet_add", "refund", "commission"]
+        },
+        "operatorName": {
+          "type": "string",
+          "description": "Telecom, DTH, or Utility Biller name",
+          "maxLength": 80
+        },
+        "targetIdentifier": {
+          "type": "string",
+          "description": "Mobile number, DTH Customer ID, or Consumer Account Number",
+          "maxLength": 60
+        },
+        "circle": {
+          "type": "string",
+          "description": "Telecom circle or state",
+          "maxLength": 60
+        },
+        "planDescription": {
+          "type": "string",
+          "description": "Plan summary or payment method remark",
+          "maxLength": 200
+        },
+        "amount": {
+          "type": "number",
+          "description": "Transaction amount in INR"
+        },
+        "commissionAmount": {
+          "type": "number",
+          "description": "Commission or cashback credited in INR"
+        },
+        "ledgerType": {
+          "type": "string",
+          "description": "Debit or credit on user wallet",
+          "enum": ["debit", "credit"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "description": "Payment gateway or wallet used",
+          "enum": ["Wallet", "PhonePe", "Paytm", "UPI"]
+        },
+        "status": {
+          "type": "string",
+          "description": "Execution status",
+          "enum": ["success", "pending", "failed", "refunded"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of transaction"
+        }
+      },
+      "required": ["userId", "txnRef", "category", "operatorName", "targetIdentifier", "circle", "planDescription", "amount", "commissionAmount", "ledgerType", "paymentMethod", "status", "createdAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "User notification for recharge status, wallet credits, or promotional announcements",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Recipient Firebase Auth UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Short notification title",
+          "maxLength": 120
+        },
+        "body": {
+          "type": "string",
+          "description": "Notification message details",
+          "maxLength": 350
+        },
+        "type": {
+          "type": "string",
+          "description": "Notification category",
+          "enum": ["recharge_success", "recharge_pending", "recharge_failed", "wallet_credit", "offer"]
+        },
+        "isRead": {
+          "type": "boolean",
+          "description": "Whether the user has opened the notification"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp"
+        }
+      },
+      "required": ["userId", "title", "body", "type", "isRead", "createdAt"]
+    },
+    "SystemConfig": {
+      "title": "SystemConfig",
+      "description": "Admin panel configuration for commissions, gateways, APIs, and banners",
+      "type": "object",
+      "properties": {
+        "configKey": {
+          "type": "string",
+          "description": "Identifier key for configuration",
+          "maxLength": 64
+        },
+        "phonePeMerchantEnabled": {
+          "type": "boolean",
+          "description": "PhonePe Merchant PG toggle"
+        },
+        "paytmMerchantEnabled": {
+          "type": "boolean",
+          "description": "Paytm Merchant PG toggle"
+        },
+        "upiIntentEnabled": {
+          "type": "boolean",
+          "description": "UPI Direct Intent toggle"
+        },
+        "whatsappOtpEnabled": {
+          "type": "boolean",
+          "description": "Official WhatsApp Business Cloud API OTP toggle"
+        },
+        "airtelCommissionPct": {
+          "type": "number",
+          "description": "Retailer commission percentage for Airtel"
+        },
+        "jioCommissionPct": {
+          "type": "number",
+          "description": "Retailer commission percentage for Jio"
+        },
+        "viCommissionPct": {
+          "type": "number",
+          "description": "Retailer commission percentage for Vi"
+        },
+        "bsnlCommissionPct": {
+          "type": "number",
+          "description": "Retailer commission percentage for BSNL"
+        },
+        "dthCommissionPct": {
+          "type": "number",
+          "description": "Retailer commission percentage for DTH"
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "Admin UID who updated settings",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp"
+        }
+      },
+      "required": ["configKey", "phonePeMerchantEnabled", "paytmMerchantEnabled", "upiIntentEnabled", "whatsappOtpEnabled", "airtelCommissionPct", "jioCommissionPct", "viCommissionPct", "bsnlCommissionPct", "dthCommissionPct", "updatedBy", "updatedAt"]
+    },
+    "MainBusinessWallet": {
+      "title": "MainBusinessWallet",
+      "description": "Main Admin Business Wallet master float and retailer allocation aggregate",
+      "type": "object",
+      "properties": {
+        "walletKey": {
+          "type": "string",
+          "description": "Fixed identifier 'master'",
+          "maxLength": 32
+        },
+        "availableBusinessBalance": {
+          "type": "number",
+          "description": "Unallocated master business float in INR"
+        },
+        "totalRetailerAllocated": {
+          "type": "number",
+          "description": "Cumulative INR allocated to connected retailer accounts"
+        },
+        "totalMoneyReceived": {
+          "type": "number",
+          "description": "Cumulative INR deposited into the main business wallet"
+        },
+        "totalWithdrawn": {
+          "type": "number",
+          "description": "Cumulative INR withdrawn to bank settlement"
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "Admin UID who performed the update",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp"
+        }
+      },
+      "required": ["walletKey", "availableBusinessBalance", "totalRetailerAllocated", "totalMoneyReceived", "totalWithdrawn", "updatedBy", "updatedAt"]
+    },
+    "MainWalletLedgerEntry": {
+      "title": "MainWalletLedgerEntry",
+      "description": "Double-entry ledger record for Main Admin Business Wallet deposits, withdrawals, and retailer allocations",
+      "type": "object",
+      "properties": {
+        "ledgerRef": {
+          "type": "string",
+          "description": "Unique reference ID for the business wallet entry",
+          "maxLength": 64
+        },
+        "entryType": {
+          "type": "string",
+          "description": "Business wallet movement type",
+          "enum": ["deposit", "withdrawal", "retailer_allocation", "allocation_reversal"]
+        },
+        "direction": {
+          "type": "string",
+          "description": "Credit or debit to main business float",
+          "enum": ["credit", "debit"]
+        },
+        "amount": {
+          "type": "number",
+          "description": "Transaction amount in INR"
+        },
+        "balanceAfter": {
+          "type": "number",
+          "description": "Available business balance immediately after this entry"
+        },
+        "counterpartyName": {
+          "type": "string",
+          "description": "Bank, Settlement Rail, or Connected Retailer Name",
+          "maxLength": 100
+        },
+        "counterpartyRef": {
+          "type": "string",
+          "description": "UTR, Bank Ref, or Retailer ID",
+          "maxLength": 80
+        },
+        "remarks": {
+          "type": "string",
+          "description": "Audit remark for the main wallet movement",
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "description": "Verification status",
+          "enum": ["verified", "pending", "failed"]
+        },
+        "adminUid": {
+          "type": "string",
+          "description": "Admin UID who recorded this entry",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp"
+        }
+      },
+      "required": ["ledgerRef", "entryType", "direction", "amount", "balanceAfter", "counterpartyName", "counterpartyRef", "remarks", "status", "adminUid", "createdAt"]
+    },
+    "RetailerAccount": {
+      "title": "RetailerAccount",
+      "description": "Connected Telecom/DTH Retailer or Distributor account managed by Admin",
+      "type": "object",
+      "properties": {
+        "retailerId": {
+          "type": "string",
+          "description": "Official Retailer / LAPU / Partner ID issued by provider",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "retailerName": {
+          "type": "string",
+          "description": "Display name of the retailer account",
+          "maxLength": 100
+        },
+        "distributorName": {
+          "type": "string",
+          "description": "Distributor or Authorized Aggregator / Provider name",
+          "maxLength": 100
+        },
+        "providerAdapter": {
+          "type": "string",
+          "description": "Modular provider integration adapter key",
+          "enum": ["airtel_mitra_b2b", "jio_pos_plus_api", "vi_smart_connect", "bsnl_sanchar_soft", "dth_direct_b2b", "manual_reconciliation_only"]
+        },
+        "supportedOperators": {
+          "type": "string",
+          "description": "Comma-separated supported operators (e.g., Airtel,Jio,Vi,BSNL,DTH)",
+          "maxLength": 120
+        },
+        "apiEndpoint": {
+          "type": "string",
+          "description": "Provider HTTPS API base endpoint or 'Not Connected' if manual",
+          "maxLength": 200
+        },
+        "clientIdentifier": {
+          "type": "string",
+          "description": "Authorized Client ID / MSISDN / Dealer Code (no plain-text secrets)",
+          "maxLength": 100
+        },
+        "mpinConfigured": {
+          "type": "boolean",
+          "description": "Whether server-side hashed/vaulted MPIN authentication is configured"
+        },
+        "supportsBalanceInquiry": {
+          "type": "boolean",
+          "description": "Whether the provider API officially supports real-time balance inquiry"
+        },
+        "supportsAutoFundTransfer": {
+          "type": "boolean",
+          "description": "Whether the provider API officially supports automated fund transfer"
+        },
+        "connectionStatus": {
+          "type": "string",
+          "description": "Explicit live connection state",
+          "enum": ["connected", "not_connected", "manual_reconciliation", "disabled"]
+        },
+        "availableBalance": {
+          "type": "number",
+          "description": "Verified retailer balance in INR (0 if inquiry unsupported)"
+        },
+        "lowBalanceThreshold": {
+          "type": "number",
+          "description": "Alert threshold in INR"
+        },
+        "priorityRank": {
+          "type": "number",
+          "description": "Routing priority (1 = highest priority retailer)"
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Whether this retailer account is active for routing"
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "Admin UID who configured this retailer",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp"
+        }
+      },
+      "required": ["retailerId", "retailerName", "distributorName", "providerAdapter", "supportedOperators", "apiEndpoint", "clientIdentifier", "mpinConfigured", "supportsBalanceInquiry", "supportsAutoFundTransfer", "connectionStatus", "availableBalance", "lowBalanceThreshold", "priorityRank", "isActive", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "RetailerAllocationLog": {
+      "title": "RetailerAllocationLog",
+      "description": "Fund allocation transfer record from Main Business Wallet to a connected Retailer Account",
+      "type": "object",
+      "properties": {
+        "transferId": {
+          "type": "string",
+          "description": "Unique transfer ID",
+          "maxLength": 64
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "description": "Client-generated idempotency key to prevent duplicate transfers",
+          "maxLength": 80
+        },
+        "retailerId": {
+          "type": "string",
+          "description": "Target Retailer Account ID",
+          "maxLength": 64
+        },
+        "retailerName": {
+          "type": "string",
+          "description": "Target Retailer Name",
+          "maxLength": 100
+        },
+        "distributorName": {
+          "type": "string",
+          "description": "Provider / Distributor name",
+          "maxLength": 100
+        },
+        "transferMode": {
+          "type": "string",
+          "description": "Official API transfer or manual UTR reconciliation",
+          "enum": ["official_provider_api", "manual_reconciliation"]
+        },
+        "amount": {
+          "type": "number",
+          "description": "Allocated amount in INR"
+        },
+        "providerTxnRef": {
+          "type": "string",
+          "description": "Confirmed provider transfer reference or distributor UTR",
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "description": "Transfer verification status",
+          "enum": ["pending", "success", "failed"]
+        },
+        "remarks": {
+          "type": "string",
+          "description": "Verification response or reconciliation note",
+          "maxLength": 200
+        },
+        "adminUid": {
+          "type": "string",
+          "description": "Admin UID who initiated or reconciled the allocation",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp"
+        }
+      },
+      "required": ["transferId", "idempotencyKey", "retailerId", "retailerName", "distributorName", "transferMode", "amount", "providerTxnRef", "status", "remarks", "adminUid", "createdAt"]
+    },
+    "WalletLoadRequest": {
+      "title": "WalletLoadRequest",
+      "description": "Paytm Merchant QR / UPI (MID: YrwUXm20507907462335) wallet loading request with UTR verification",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "description": "Unique load request ID",
+          "maxLength": 64
+        },
+        "userId": {
+          "type": "string",
+          "description": "User UID who initiated the load request",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userDisplayName": {
+          "type": "string",
+          "description": "Customer or Admin display name",
+          "maxLength": 100
+        },
+        "targetWallet": {
+          "type": "string",
+          "description": "Which wallet is being loaded via Paytm Merchant QR",
+          "enum": ["customer_wallet", "main_business_wallet"]
+        },
+        "merchantMid": {
+          "type": "string",
+          "description": "Paytm Merchant ID (YrwUXm20507907462335)",
+          "maxLength": 64
+        },
+        "merchantName": {
+          "type": "string",
+          "description": "Paytm Merchant Name (SANJIT BADYAKAR)",
+          "maxLength": 100
+        },
+        "merchantUpiId": {
+          "type": "string",
+          "description": "Paytm Merchant VPA (paytmqr6c05fz@ptys)",
+          "maxLength": 100
+        },
+        "amount": {
+          "type": "number",
+          "description": "Amount paid via Paytm QR in INR"
+        },
+        "utrNumber": {
+          "type": "string",
+          "description": "12-digit UPI UTR / RRN or Paytm Order Reference",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "verificationMode": {
+          "type": "string",
+          "description": "Paytm Order Status API or Admin UTR Verification",
+          "enum": ["paytm_merchant_webhook", "utr_manual_verification"]
+        },
+        "status": {
+          "type": "string",
+          "description": "Verification status (wallet credited only when verified)",
+          "enum": ["pending", "verified", "rejected"]
+        },
+        "remarks": {
+          "type": "string",
+          "description": "Verification audit note",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Request creation timestamp"
+        }
+      },
+      "required": ["requestId", "userId", "userDisplayName", "targetWallet", "merchantMid", "merchantName", "merchantUpiId", "amount", "utrNumber", "verificationMode", "status", "remarks", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles and wallet ledger balances"
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/TransactionRecord" },
+      "description": "Immutable recharge, bill payment, and wallet ledger transactions"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "User-scoped recharge and wallet alerts"
+    },
+    "/system_configs/{configId}": {
+      "schema": { "$ref": "#/entities/SystemConfig" },
+      "description": "Admin-managed gateway, recharge API, WhatsApp OTP, and commission settings"
+    },
+    "/main_wallet/{walletId}": {
+      "schema": { "$ref": "#/entities/MainBusinessWallet" },
+      "description": "Main Admin Business Wallet master float summary"
+    },
+    "/main_wallet_ledger/{entryId}": {
+      "schema": { "$ref": "#/entities/MainWalletLedgerEntry" },
+      "description": "Immutable Main Admin Business Wallet ledger entries"
+    },
+    "/retailer_accounts/{retailerDocId}": {
+      "schema": { "$ref": "#/entities/RetailerAccount" },
+      "description": "Connected retailer accounts, operator assignments, priority routing, and provider capabilities"
+    },
+    "/retailer_allocations/{allocationId}": {
+      "schema": { "$ref": "#/entities/RetailerAllocationLog" },
+      "description": "Idempotent retailer balance allocation and reconciliation records"
+    },
+    "/wallet_load_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/WalletLoadRequest" },
+      "description": "Paytm Merchant (MID YrwUXm20507907462335 / paytmqr6c05fz@ptys) wallet load requests and UTR verifications"
+    }
+  }
+}
