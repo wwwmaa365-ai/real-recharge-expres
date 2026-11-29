@@ -1641,7 +1641,7 @@ jobs:
             flutter create . --platforms=android --org in.rechargeexpres.app --project-name recharge_expres
           fi
           cp /tmp/recharge_expres_main.dart lib/main.dart
-          rm -rf test/widget_test.dart
+          rm -rf test
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
             sed -i 's/android:label="recharge_expres"/android:label="Recharge Expres"/g' "$MANIFEST"
@@ -1653,8 +1653,10 @@ jobs:
       - name: Install Flutter dependencies
         run: flutter pub get
 
-      - name: Run Dart static analysis
-        run: flutter analyze lib --no-fatal-infos --no-fatal-warnings
+      - name: Clean generated widget test and run Dart static analysis
+        run: |
+          rm -rf test
+          flutter analyze lib --no-fatal-infos --no-fatal-warnings
 
       - name: Build Universal Android Release APK (app-release.apk)
         run: flutter build apk --release
@@ -1730,7 +1732,7 @@ jobs:
             flutter create . --platforms=android --org in.rechargeexpres.app --project-name recharge_expres
           fi
           cp /tmp/recharge_expres_main.dart lib/main.dart
-          rm -rf test/widget_test.dart
+          rm -rf test
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
             sed -i 's/android:label="recharge_expres"/android:label="Recharge Expres"/g' "$MANIFEST"

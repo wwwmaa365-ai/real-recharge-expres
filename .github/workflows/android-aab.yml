@@ -43,7 +43,7 @@ jobs:
             flutter create . --platforms=android --org in.rechargeexpres.app --project-name recharge_expres
           fi
           cp /tmp/recharge_expres_main.dart lib/main.dart
-          rm -rf test/widget_test.dart
+          rm -rf test
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
             sed -i 's/android:label="recharge_expres"/android:label="Recharge Expres"/g' "$MANIFEST"
