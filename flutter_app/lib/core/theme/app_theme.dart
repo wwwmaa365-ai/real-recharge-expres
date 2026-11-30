@@ -14,6 +14,7 @@ class AppTheme {
       brightness: Brightness.light,
       primaryColor: primaryBlue,
       scaffoldBackgroundColor: const Color(0xFFF8FAFC),
+      visualDensity: VisualDensity.standard,
       colorScheme: const ColorScheme.light(
         primary: primaryBlue,
         secondary: accentAzure,
@@ -25,6 +26,34 @@ class AppTheme {
         foregroundColor: Color(0xFF0F172A),
         elevation: 0,
         centerTitle: false,
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          minimumSize: const Size(64, 50),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: const Color(0xFFF8FAFC),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 15,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: accentAzure, width: 1.8),
+        ),
       ),
       cardTheme: CardTheme(
         color: Colors.white,
@@ -43,6 +72,7 @@ class AppTheme {
       brightness: Brightness.dark,
       primaryColor: accentAzure,
       scaffoldBackgroundColor: const Color(0xFF090D16),
+      visualDensity: VisualDensity.standard,
       colorScheme: const ColorScheme.dark(
         primary: accentAzure,
         secondary: primaryBlue,
@@ -54,6 +84,34 @@ class AppTheme {
         foregroundColor: Colors.white,
         elevation: 0,
         centerTitle: false,
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          minimumSize: const Size(64, 50),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: const Color(0xFF0F172A),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 15,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Color(0xFF334155)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Color(0xFF334155)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: accentAzure, width: 1.8),
+        ),
       ),
       cardTheme: CardTheme(
         color: const Color(0xFF111827),

@@ -3,28 +3,32 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import '../../../../core/services/auth_session_service.dart';
+import '../../../../core/services/native_sound_voice_service.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
+  final AppUserSession session;
+  final double? initialWalletBalance;
   final bool isDarkMode;
   final VoidCallback onToggleTheme;
+  final Future<void> Function() onSignOut;
 
   const CustomerHomeScreen({
     super.key,
+    required this.session,
+    this.initialWalletBalance,
     required this.isDarkMode,
     required this.onToggleTheme,
+    required this.onSignOut,
   });
 
   @override
   State<CustomerHomeScreen> createState() => _CustomerHomeScreenState();
 }
 
-class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
-  static const String _backendBaseUrl = String.fromEnvironment(
-    'BACKEND_BASE_URL',
-    defaultValue:
-        'https://ais-pre-izl5juzittrueykhqnofao-662502369012.asia-east1.run.app',
-  );
-  static const String _defaultUserId = 'usr-sanjit-01';
+class _CustomerHomeScreenState extends State<CustomerHomeScreen>
+    with WidgetsBindingObserver {
+  static const String _backendBaseUrl = AuthSessionService.backendBaseUrl;
 
   static const List<Map<String, String>> _dateFilterOptions = [
     {'id': 'ALL', 'label': 'All Dates'},
@@ -35,11 +39,18 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   int _currentTab = 0;
   String _searchQuery = '';
   double _walletBalance = 0.00;
+  bool _hasLoadedInitialWallet = false;
   bool _isInitializing = true;
   bool _isBackendOnline = false;
   bool _isProcessingPayment = false;
   bool _isRefreshingHistory = false;
   String _connectionBanner = 'Connecting to live Saral Recharge API gateway...';
+  String? _walletCreditBanner;
+  Timer? _foregroundWalletSyncTimer;
+
+  // Audio & voice toggles
+  bool _soundEnabled = NativeSoundVoiceService.soundEnabled;
+  bool _voiceEnabled = NativeSoundVoiceService.voiceEnabled;
 
   // Transaction History Filters
   String _historySearch = '';
@@ -69,7 +80,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   final List<int> _quickMobileAmounts = const [10, 50, 100, 199, 299, 500];
   final List<int> _quickDthAmounts = const [100, 149, 200, 259, 399, 500];
 
-  // Strictly populated from backend database — zero fake hardcoded transactions
+  // Populated strictly from live backend database — zero fake transactions
   final List<Map<String, dynamic>> _transactions = [];
 
   final List<Map<String, dynamic>> _services = const [
@@ -136,14 +147,38 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     'd2h': '15',
   };
 
+  String get _userId => widget.session.userId;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (widget.initialWalletBalance != null) {
+      _walletBalance = widget.initialWalletBalance!;
+      _hasLoadedInitialWallet = true;
+    }
     _initializeGatewaySafely();
+    _foregroundWalletSyncTimer = Timer.periodic(
+      const Duration(seconds: 20),
+      (_) {
+        if (mounted && !_isProcessingPayment) {
+          _initializeGatewaySafely(silent: true);
+        }
+      },
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _initializeGatewaySafely(silent: true);
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _foregroundWalletSyncTimer?.cancel();
     _mobileController.dispose();
     _mobileAmountController.dispose();
     _dthSubscriberController.dispose();
@@ -151,58 +186,6 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     _consumerIdController.dispose();
     _billAmountController.dispose();
     super.dispose();
-  }
-
-  /// Safe startup & refresh check that NEVER crashes when offline or unreachable.
-  Future<void> _initializeGatewaySafely() async {
-    if (mounted) {
-      setState(() => _isRefreshingHistory = true);
-    }
-    try {
-      final uri = Uri.parse(
-        '$_backendBaseUrl/api/transactions?userId=$_defaultUserId',
-      );
-      final response =
-          await http.get(uri).timeout(const Duration(seconds: 6));
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body) as Map<String, dynamic>;
-        final dynamic bal = data['walletBalance'];
-        final dynamic txns = data['transactions'];
-        if (mounted) {
-          setState(() {
-            if (bal is num) {
-              _walletBalance = bal.toDouble();
-            }
-            if (txns is List) {
-              _transactions
-                ..clear()
-                ..addAll(
-                  txns
-                      .whereType<Map>()
-                      .map((e) => Map<String, dynamic>.from(e)),
-                );
-            }
-            _isBackendOnline = true;
-            _connectionBanner =
-                'Connected to Live Saral Recharge API Partner V1';
-            _isInitializing = false;
-            _isRefreshingHistory = false;
-          });
-          return;
-        }
-      }
-    } catch (_) {
-      // Never crash on offline startup or network timeout
-    }
-    if (mounted) {
-      setState(() {
-        _isBackendOnline = false;
-        _connectionBanner =
-            'Offline Safe Mode Ready · Tap Refresh when internet is active';
-        _isInitializing = false;
-        _isRefreshingHistory = false;
-      });
-    }
   }
 
   double _asDouble(dynamic value) {
@@ -248,8 +231,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         (txn['transactionId'] ?? txn['txnRef'] ?? '').toString();
     if (id.isEmpty) return;
     final idx = _transactions.indexWhere(
-      (t) =>
-          (t['transactionId'] ?? t['txnRef'] ?? '').toString() == id,
+      (t) => (t['transactionId'] ?? t['txnRef'] ?? '').toString() == id,
     );
     if (idx >= 0) {
       _transactions[idx] = txn;
@@ -258,36 +240,157 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     }
   }
 
-  Future<Map<String, dynamic>?> _checkTransactionStatus(String txnRef) async {
-    try {
-      final uri = Uri.parse(
-        '$_backendBaseUrl/api/transactions/${Uri.encodeComponent(txnRef)}/check-status',
-      );
-      final response = await http
-          .post(
-            uri,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({}),
-          )
-          .timeout(const Duration(seconds: 12));
-      final Map<String, dynamic> data =
-          jsonDecode(response.body) as Map<String, dynamic>;
-      if (mounted) {
-        setState(() {
-          if (data['walletBalance'] is num) {
-            _walletBalance = (data['walletBalance'] as num).toDouble();
-          }
-          if (data['transaction'] is Map) {
-            _upsertTransaction(
-              Map<String, dynamic>.from(data['transaction'] as Map),
-            );
-          }
-        });
-      }
-      return data;
-    } catch (_) {
-      return null;
+  /// Safe startup, pull-to-refresh, and background-resume sync with automatic network retry.
+  /// Automatically speaks a Voice Notification whenever the wallet receives money.
+  Future<void> _initializeGatewaySafely({bool silent = false}) async {
+    if (mounted && !silent) {
+      setState(() => _isRefreshingHistory = true);
     }
+    const retryDelays = [Duration(milliseconds: 500), Duration(milliseconds: 1200)];
+    final uri = Uri.parse(
+      '$_backendBaseUrl/api/transactions?userId=${Uri.encodeComponent(_userId)}',
+    );
+
+    for (int attempt = 0; attempt <= retryDelays.length; attempt++) {
+      try {
+        final response = await http
+            .get(uri, headers: widget.session.authHeaders())
+            .timeout(const Duration(seconds: 9));
+
+        if (response.statusCode == 401) {
+          if (mounted && !silent) {
+            setState(() {
+              _isBackendOnline = false;
+              _connectionBanner =
+                  'Session expired · Please sign out and sign in again';
+              _isInitializing = false;
+              _isRefreshingHistory = false;
+            });
+          }
+          return;
+        }
+
+        if (response.statusCode >= 500 && attempt < retryDelays.length) {
+          await Future.delayed(retryDelays[attempt]);
+          continue;
+        }
+
+        if (response.statusCode == 200) {
+          final data = jsonDecode(response.body) as Map<String, dynamic>;
+          final dynamic bal = data['walletBalance'];
+          final dynamic txns = data['transactions'];
+          double? creditedDelta;
+          double nextBalance = _walletBalance;
+
+          if (bal is num) {
+            nextBalance = bal.toDouble();
+            if (_hasLoadedInitialWallet &&
+                nextBalance > _walletBalance + 0.009) {
+              creditedDelta = double.parse(
+                (nextBalance - _walletBalance).toStringAsFixed(2),
+              );
+            }
+          }
+
+          if (mounted) {
+            setState(() {
+              if (bal is num) {
+                _walletBalance = nextBalance;
+                _hasLoadedInitialWallet = true;
+              }
+              if (txns is List) {
+                _transactions
+                  ..clear()
+                  ..addAll(
+                    txns
+                        .whereType<Map>()
+                        .map((e) => Map<String, dynamic>.from(e)),
+                  );
+              }
+              _isBackendOnline = true;
+              _connectionBanner =
+                  'Connected via Secure Fixed-IP Backend Gateway';
+              _isInitializing = false;
+              _isRefreshingHistory = false;
+              if (creditedDelta != null && creditedDelta > 0) {
+                _walletCreditBanner =
+                    '₹${creditedDelta.toStringAsFixed(2)} received in your Recharge Expres Wallet! Updated balance: ₹${nextBalance.toStringAsFixed(2)}';
+              }
+            });
+
+            if (creditedDelta != null && creditedDelta > 0) {
+              NativeSoundVoiceService.announceWalletMoneyReceived(
+                creditedAmount: creditedDelta,
+                updatedBalance: nextBalance,
+              );
+            }
+            return;
+          }
+        }
+      } catch (_) {
+        if (attempt < retryDelays.length) {
+          await Future.delayed(retryDelays[attempt]);
+          continue;
+        }
+      }
+    }
+
+    if (mounted) {
+      setState(() {
+        _isBackendOnline = false;
+        _connectionBanner =
+            'Slow or offline network · Tap Refresh when signal improves';
+        _isInitializing = false;
+        _isRefreshingHistory = false;
+      });
+    }
+  }
+
+  Future<Map<String, dynamic>?> _checkTransactionStatus(String txnRef) async {
+    const retryDelays = [Duration(milliseconds: 600), Duration(milliseconds: 1400)];
+    final uri = Uri.parse(
+      '$_backendBaseUrl/api/transactions/${Uri.encodeComponent(txnRef)}/check-status',
+    );
+
+    for (int attempt = 0; attempt <= retryDelays.length; attempt++) {
+      try {
+        final response = await http
+            .post(
+              uri,
+              headers: widget.session.authHeaders(jsonContentType: true),
+              body: jsonEncode({}),
+            )
+            .timeout(const Duration(seconds: 15));
+
+        if (response.statusCode >= 500 && attempt < retryDelays.length) {
+          await Future.delayed(retryDelays[attempt]);
+          continue;
+        }
+
+        final Map<String, dynamic> data =
+            jsonDecode(response.body) as Map<String, dynamic>;
+        if (mounted) {
+          setState(() {
+            if (data['walletBalance'] is num) {
+              _walletBalance = (data['walletBalance'] as num).toDouble();
+              _hasLoadedInitialWallet = true;
+            }
+            if (data['transaction'] is Map) {
+              _upsertTransaction(
+                Map<String, dynamic>.from(data['transaction'] as Map),
+              );
+            }
+          });
+        }
+        return data;
+      } catch (_) {
+        if (attempt < retryDelays.length) {
+          await Future.delayed(retryDelays[attempt]);
+          continue;
+        }
+      }
+    }
+    return null;
   }
 
   void _openFinalConfirmationSheet({
@@ -341,97 +444,100 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (sheetCtx) {
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Final Payment Confirmation',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(sheetCtx).pop(),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF1E3A8A), Color(0xFF4C1D95)],
-                  ),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Column(
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    _summaryRow('Operator / Biller', operatorName),
-                    const SizedBox(height: 8),
-                    _summaryRow(targetLabel, cleanTarget),
-                    const Divider(color: Colors.white24, height: 20),
-                    _summaryRow(
-                      'Recharge / Bill Amount',
-                      '₹${amount.toStringAsFixed(2)}',
-                      isBold: true,
+                    const Text(
+                      'Confirm Payment',
+                      style:
+                          TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
                     ),
-                    const SizedBox(height: 8),
-                    _summaryRow(
-                      'Wallet Balance',
-                      '₹${_walletBalance.toStringAsFixed(2)}',
-                    ),
-                    const SizedBox(height: 8),
-                    _summaryRow(
-                      'Remaining Balance',
-                      '₹${remainingBalance.toStringAsFixed(2)}',
-                      valueColor: remainingBalance >= 0
-                          ? const Color(0xFF6EE7B7)
-                          : const Color(0xFFFCA5A5),
+                    IconButton(
+                      onPressed: () => Navigator.of(sheetCtx).pop(),
+                      icon: const Icon(Icons.close_rounded),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF1D4ED8),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 15),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF1E3A8A), Color(0xFF4C1D95)],
                     ),
+                    borderRadius: BorderRadius.circular(20),
                   ),
-                  onPressed: remainingBalance < 0 || _isProcessingPayment
-                      ? null
-                      : () {
-                          Navigator.of(sheetCtx).pop();
-                          _executeRechargeOrBillPayment(
-                            serviceCategory: serviceCategory,
-                            operatorId: operatorId,
-                            operatorName: operatorName,
-                            targetIdentifier: cleanTarget,
-                            amount: amount,
-                          );
-                        },
-                  child: Text(
-                    remainingBalance < 0
-                        ? 'Insufficient Wallet Balance'
-                        : 'Confirm Payment ₹${amount.toStringAsFixed(2)}',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 15,
+                  child: Column(
+                    children: [
+                      _summaryRow('Operator / Biller', operatorName),
+                      const SizedBox(height: 8),
+                      _summaryRow(targetLabel, cleanTarget),
+                      const Divider(color: Colors.white24, height: 20),
+                      _summaryRow(
+                        'Recharge / Bill Amount',
+                        '₹${amount.toStringAsFixed(2)}',
+                        isBold: true,
+                      ),
+                      const SizedBox(height: 8),
+                      _summaryRow(
+                        'Wallet Balance',
+                        '₹${_walletBalance.toStringAsFixed(2)}',
+                      ),
+                      const SizedBox(height: 8),
+                      _summaryRow(
+                        'Remaining Balance',
+                        '₹${remainingBalance.toStringAsFixed(2)}',
+                        valueColor: remainingBalance >= 0
+                            ? const Color(0xFF6EE7B7)
+                            : const Color(0xFFFCA5A5),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  height: 54,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF1D4ED8),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    onPressed: remainingBalance < 0 || _isProcessingPayment
+                        ? null
+                        : () {
+                            Navigator.of(sheetCtx).pop();
+                            _executeRechargeOrBillPayment(
+                              serviceCategory: serviceCategory,
+                              operatorId: operatorId,
+                              operatorName: operatorName,
+                              targetIdentifier: cleanTarget,
+                              amount: amount,
+                            );
+                          },
+                    child: Text(
+                      remainingBalance < 0
+                          ? 'Insufficient Wallet Balance'
+                          : 'Pay ₹${amount.toStringAsFixed(2)} Now',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16,
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },
@@ -449,8 +555,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       children: [
         Text(
           label,
-          style: const TextStyle(color: Colors.white70, fontSize: 12),
+          style: const TextStyle(color: Colors.white70, fontSize: 13),
         ),
+        const SizedBox(width: 8),
         Flexible(
           child: Text(
             value,
@@ -474,6 +581,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     required double amount,
   }) async {
     setState(() => _isProcessingPayment = true);
+    // Stable unique IDs generated ONCE per user intent — retries always send the exact same
+    // transactionId + clientRequestId so the backend never creates a duplicate recharge.
     final String generatedTxnId =
         'REX${DateTime.now().millisecondsSinceEpoch.toString().substring(4)}';
     final String clientRequestId = 'APP_$generatedTxnId';
@@ -481,27 +590,58 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     try {
       final String? providerCode = _saralProviderCodes[operatorId];
       final uri = Uri.parse('$_backendBaseUrl/api/transactions/execute');
-      final response = await http
-          .post(
-            uri,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'userId': _defaultUserId,
-              'transactionId': generatedTxnId,
-              'clientRequestId': clientRequestId,
-              'paymentMethod': 'Wallet',
-              'serviceCategory': serviceCategory,
-              'operatorId': operatorId,
-              'operatorName': operatorName,
-              if (providerCode != null) 'provider_id': providerCode,
-              'targetIdentifier': targetIdentifier,
-              'circle': _selectedCircle,
-              'amount': amount,
-              'confirmedAmount': amount,
-              'planDescription': '$operatorName ₹${amount.toStringAsFixed(0)}',
-            }),
-          )
-          .timeout(const Duration(seconds: 18));
+      final requestBody = jsonEncode({
+        'userId': _userId,
+        'transactionId': generatedTxnId,
+        'clientRequestId': clientRequestId,
+        'paymentMethod': 'Wallet',
+        'serviceCategory': serviceCategory,
+        'operatorId': operatorId,
+        'operatorName': operatorName,
+        if (providerCode != null) 'provider_id': providerCode,
+        'targetIdentifier': targetIdentifier,
+        'circle': _selectedCircle,
+        'amount': amount,
+        'confirmedAmount': amount,
+        'planDescription': '$operatorName ₹${amount.toStringAsFixed(0)}',
+      });
+
+      const retryDelays = [Duration(milliseconds: 800), Duration(milliseconds: 1600)];
+      http.Response? response;
+      Object? lastErr;
+
+      for (int attempt = 0; attempt <= retryDelays.length; attempt++) {
+        try {
+          final attemptRes = await http
+              .post(
+                uri,
+                headers: widget.session.authHeaders(jsonContentType: true),
+                body: requestBody,
+              )
+              .timeout(const Duration(seconds: 22));
+
+          // Retry transient 502/503/504 gateway glitches safely with identical clientRequestId
+          if ((attemptRes.statusCode == 502 ||
+                  attemptRes.statusCode == 503 ||
+                  attemptRes.statusCode == 504) &&
+              attempt < retryDelays.length) {
+            await Future.delayed(retryDelays[attempt]);
+            continue;
+          }
+          response = attemptRes;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (attempt < retryDelays.length) {
+            await Future.delayed(retryDelays[attempt]);
+            continue;
+          }
+        }
+      }
+
+      if (response == null) {
+        throw lastErr ?? Exception('Network interrupted while contacting backend');
+      }
 
       final Map<String, dynamic> data =
           jsonDecode(response.body) as Map<String, dynamic>;
@@ -513,6 +653,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         setState(() {
           if (data['walletBalance'] is num) {
             _walletBalance = (data['walletBalance'] as num).toDouble();
+            _hasLoadedInitialWallet = true;
           }
           if (serverTxn != null) {
             _upsertTransaction(serverTxn);
@@ -526,8 +667,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 : 'FAILED');
 
         if (canonical == 'SUCCESS') {
-          SystemSound.play(SystemSoundType.click);
-          HapticFeedback.mediumImpact();
+          NativeSoundVoiceService.playRechargeSuccess(
+            amount: amount,
+            operatorName: operatorName,
+          );
           _showRechargeStatusDialog(
             status: 'SUCCESS',
             txn: serverTxn ??
@@ -538,11 +681,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   'amount': amount,
                   'createdAt': DateTime.now().toIso8601String(),
                 },
-            message:
-                data['message']?.toString() ?? 'Recharge completed successfully.',
+            message: data['message']?.toString() ??
+                'Recharge completed successfully.',
           );
         } else if (canonical == 'PENDING') {
-          HapticFeedback.selectionClick();
+          NativeSoundVoiceService.playRechargePending();
           _showRechargeStatusDialog(
             status: 'PENDING',
             txn: serverTxn ??
@@ -557,7 +700,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 'Recharge is pending operator confirmation. Checking status automatically.',
           );
         } else {
-          HapticFeedback.heavyImpact();
+          NativeSoundVoiceService.playRechargeFailed();
           _showRechargeStatusDialog(
             status: 'FAILED',
             txn: serverTxn ??
@@ -568,27 +711,41 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   'amount': amount,
                   'failureReason': data['message']?.toString() ??
                       'Recharge failed at Saral API.',
-                  'refundStatus': data['refunded'] == true ? 'refunded' : 'none',
+                  'refundStatus':
+                      data['refunded'] == true ? 'refunded' : 'none',
                   'refundTransactionId':
                       data['refundTransactionId']?.toString() ?? '',
                   'createdAt': DateTime.now().toIso8601String(),
                 },
-            message:
-                data['message']?.toString() ?? 'Recharge could not be completed.',
+            message: data['message']?.toString() ??
+                'Recharge could not be completed.',
           );
         }
       }
     } catch (_) {
-      if (mounted) {
+      // Safe post-error check: ask backend status for generatedTxnId in case request landed before drop
+      final recovered = await _checkTransactionStatus(generatedTxnId);
+      if (mounted && recovered != null && recovered['transaction'] is Map) {
+        final Map<String, dynamic> recoveredTxn =
+            Map<String, dynamic>.from(recovered['transaction'] as Map);
+        final String recoveredStatus = _canonicalStatus(recoveredTxn);
+        _showRechargeStatusDialog(
+          status: recoveredStatus,
+          txn: recoveredTxn,
+          message: recovered['message']?.toString() ??
+              'Recovered live transaction status after network interruption.',
+        );
+      } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Network interrupted (Ref: $generatedTxnId). Please check History before retrying to avoid duplicate charges.',
+              'Slow or interrupted internet (Ref: $generatedTxnId). Check Transaction History before retrying.',
             ),
             backgroundColor: const Color(0xFFD97706),
+            duration: const Duration(seconds: 5),
           ),
         );
-        _initializeGatewaySafely();
+        _initializeGatewaySafely(silent: true);
       }
     } finally {
       if (mounted) {
@@ -597,8 +754,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     }
   }
 
-  /// Displays distinct Green SUCCESS, Red FAILED (with refund details), or
-  /// Orange PENDING (with 5-second automatic Saral status-check polling).
+  /// Displays animated Green SUCCESS, Red FAILED (with single auto-refund info),
+  /// or Orange PENDING (with 5-second auto status-check polling).
   void _showRechargeStatusDialog({
     required String status,
     required Map<String, dynamic> txn,
@@ -632,9 +789,13 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   if (nextStatus != 'PENDING') {
                     t.cancel();
                     if (nextStatus == 'SUCCESS') {
-                      HapticFeedback.mediumImpact();
+                      NativeSoundVoiceService.playRechargeSuccess(
+                        amount: _asDouble(nextTxn['amount']),
+                        operatorName:
+                            (nextTxn['operatorName'] ?? 'Operator').toString(),
+                      );
                     } else {
-                      HapticFeedback.heavyImpact();
+                      NativeSoundVoiceService.playRechargeFailed();
                     }
                   }
                   if (ctx.mounted) {
@@ -689,25 +850,35 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(24),
               ),
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(20),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      width: 68,
-                      height: 68,
-                      decoration: BoxDecoration(
-                        color: primaryColor.withOpacity(0.12),
-                        shape: BoxShape.circle,
+                    TweenAnimationBuilder<double>(
+                      key: ValueKey('icon_$currentStatus'),
+                      tween: Tween<double>(begin: 0.6, end: 1.0),
+                      duration: const Duration(milliseconds: 420),
+                      curve: Curves.elasticOut,
+                      builder: (context, scale, child) {
+                        return Transform.scale(scale: scale, child: child);
+                      },
+                      child: Container(
+                        width: 72,
+                        height: 72,
+                        decoration: BoxDecoration(
+                          color: primaryColor.withOpacity(0.14),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(statusIcon, color: primaryColor, size: 46),
                       ),
-                      child: Icon(statusIcon, color: primaryColor, size: 42),
                     ),
                     const SizedBox(height: 12),
                     Text(
                       heading,
+                      textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 19,
+                        fontSize: 20,
                         fontWeight: FontWeight.w900,
                         color: primaryColor,
                       ),
@@ -717,13 +888,13 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       isFailed ? failureReason : currentMessage,
                       textAlign: TextAlign.center,
                       style: const TextStyle(
-                        fontSize: 12,
+                        fontSize: 13,
                         color: Color(0xFF475569),
                       ),
                     ),
                     const SizedBox(height: 14),
                     Container(
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
                         color: const Color(0xFFF8FAFC),
                         borderRadius: BorderRadius.circular(14),
@@ -774,12 +945,14 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                             ),
                           ),
                           SizedBox(width: 8),
-                          Text(
-                            'Auto-checking status every 5s (No refund while pending)',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFFB45309),
+                          Flexible(
+                            child: Text(
+                              'Auto-checking status every 5s (No refund while pending)',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFFB45309),
+                              ),
                             ),
                           ),
                         ],
@@ -788,11 +961,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     const SizedBox(height: 16),
                     SizedBox(
                       width: double.infinity,
+                      height: 50,
                       child: ElevatedButton(
                         style: ElevatedButton.styleFrom(
                           backgroundColor: primaryColor,
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 13),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
                           ),
@@ -805,7 +978,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                           currentStatus == 'PENDING'
                               ? 'Continue in Background'
                               : 'Done',
-                          style: const TextStyle(fontWeight: FontWeight.w800),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                          ),
                         ),
                       ),
                     ),
@@ -823,13 +999,13 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
   Widget _detailRow(String label, String value) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(
             label,
-            style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+            style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
           ),
           const SizedBox(width: 10),
           Flexible(
@@ -837,7 +1013,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               value,
               textAlign: TextAlign.right,
               style: const TextStyle(
-                fontSize: 12,
+                fontSize: 13,
                 fontWeight: FontWeight.w700,
                 color: Color(0xFF0F172A),
               ),
@@ -865,134 +1041,140 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (sheetCtx) {
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Transaction Details',
-                      style:
-                          TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: badgeColor.withOpacity(0.12),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        status,
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Transaction Details',
                         style: TextStyle(
-                          color: badgeColor,
-                          fontSize: 11,
+                          fontSize: 18,
                           fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: badgeColor.withOpacity(0.14),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          status,
+                          style: TextStyle(
+                            color: badgeColor,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  _detailRow('Transaction ID', txnId),
+                  _detailRow(
+                    'Mobile / Account',
+                    (item['mobileNumber'] ?? item['targetIdentifier'] ?? '')
+                        .toString(),
+                  ),
+                  _detailRow(
+                    'Operator',
+                    (item['operatorName'] ?? 'Operator').toString(),
+                  ),
+                  _detailRow(
+                    'Amount',
+                    '₹${_asDouble(item['amount']).toStringAsFixed(2)}',
+                  ),
+                  _detailRow(
+                    'Payment Method',
+                    (item['paymentMethod'] ?? 'Wallet').toString(),
+                  ),
+                  _detailRow(
+                    'Commission',
+                    '₹${_asDouble(item['commission']).toStringAsFixed(2)}',
+                  ),
+                  _detailRow(
+                    'Refund Status',
+                    (item['refundStatus'] ?? 'none').toString().toUpperCase(),
+                  ),
+                  if ((item['refundTransactionId'] ?? '').toString().isNotEmpty)
+                    _detailRow(
+                      'Refund Txn ID',
+                      item['refundTransactionId'].toString(),
+                    ),
+                  if ((item['apiTransactionId'] ?? '').toString().isNotEmpty)
+                    _detailRow(
+                      'Saral Order ID',
+                      item['apiTransactionId'].toString(),
+                    ),
+                  if ((item['operatorRefId'] ?? '').toString().isNotEmpty)
+                    _detailRow('Operator Ref', item['operatorRefId'].toString()),
+                  _detailRow(
+                    'Date & Time',
+                    _formatDateTime(item['createdAt']?.toString()),
+                  ),
+                  if ((item['failureReason'] ?? '').toString().isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Status Note: ${item['failureReason']}',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: status == 'FAILED'
+                            ? const Color(0xFFDC2626)
+                            : const Color(0xFF475569),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                  if (status == 'PENDING') ...[
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFFD97706),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onPressed: () async {
+                          Navigator.of(sheetCtx).pop();
+                          final res = await _checkTransactionStatus(txnId);
+                          if (mounted &&
+                              res != null &&
+                              res['transaction'] is Map) {
+                            final nextTxn = Map<String, dynamic>.from(
+                              res['transaction'] as Map,
+                            );
+                            _showRechargeStatusDialog(
+                              status: _canonicalStatus(nextTxn),
+                              txn: nextTxn,
+                              message: res['message']?.toString() ??
+                                  'Status updated from Saral API.',
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.sync_rounded),
+                        label: const Text(
+                          'Check Live Status Now',
+                          style: TextStyle(fontWeight: FontWeight.w800),
                         ),
                       ),
                     ),
                   ],
-                ),
-                const SizedBox(height: 12),
-                _detailRow('Transaction ID', txnId),
-                _detailRow(
-                  'Mobile / Account',
-                  (item['mobileNumber'] ?? item['targetIdentifier'] ?? '')
-                      .toString(),
-                ),
-                _detailRow(
-                  'Operator',
-                  (item['operatorName'] ?? 'Operator').toString(),
-                ),
-                _detailRow(
-                  'Amount',
-                  '₹${_asDouble(item['amount']).toStringAsFixed(2)}',
-                ),
-                _detailRow(
-                  'Payment Method',
-                  (item['paymentMethod'] ?? 'Wallet').toString(),
-                ),
-                _detailRow(
-                  'Commission',
-                  '₹${_asDouble(item['commission']).toStringAsFixed(2)}',
-                ),
-                _detailRow(
-                  'Refund Status',
-                  (item['refundStatus'] ?? 'none').toString().toUpperCase(),
-                ),
-                if ((item['refundTransactionId'] ?? '').toString().isNotEmpty)
-                  _detailRow(
-                    'Refund Txn ID',
-                    item['refundTransactionId'].toString(),
-                  ),
-                if ((item['apiTransactionId'] ?? '').toString().isNotEmpty)
-                  _detailRow(
-                    'Saral Order ID',
-                    item['apiTransactionId'].toString(),
-                  ),
-                if ((item['operatorRefId'] ?? '').toString().isNotEmpty)
-                  _detailRow('Operator Ref', item['operatorRefId'].toString()),
-                _detailRow(
-                  'Date & Time',
-                  _formatDateTime(item['createdAt']?.toString()),
-                ),
-                if ((item['failureReason'] ?? '').toString().isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    'Status Note: ${item['failureReason']}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: status == 'FAILED'
-                          ? const Color(0xFFDC2626)
-                          : const Color(0xFF475569),
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
                 ],
-                if (status == 'PENDING') ...[
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFD97706),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                      onPressed: () async {
-                        Navigator.of(sheetCtx).pop();
-                        final res = await _checkTransactionStatus(txnId);
-                        if (mounted && res != null && res['transaction'] is Map) {
-                          final nextTxn = Map<String, dynamic>.from(
-                            res['transaction'] as Map,
-                          );
-                          _showRechargeStatusDialog(
-                            status: _canonicalStatus(nextTxn),
-                            txn: nextTxn,
-                            message: res['message']?.toString() ??
-                                'Status updated from Saral API.',
-                          );
-                        }
-                      },
-                      icon: const Icon(Icons.sync_rounded),
-                      label: const Text(
-                        'Check Live Status Now',
-                        style: TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
+              ),
             ),
           ),
         );
@@ -1007,8 +1189,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         title: Row(
           children: [
             Container(
-              width: 36,
-              height: 36,
+              width: 38,
+              height: 38,
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
                   colors: [Color(0xFF1D4ED8), Color(0xFF7C3AED)],
@@ -1022,54 +1204,85 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               ),
             ),
             const SizedBox(width: 10),
-            const Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Recharge Expres',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
-                ),
-                Text(
-                  'com.recharge.expresdev · Live Gateway',
-                  style: TextStyle(fontSize: 10, color: Color(0xFF64748B)),
-                ),
-              ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Recharge Expres',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
+                  ),
+                  Text(
+                    widget.session.fullName,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
         actions: [
           IconButton(
-            tooltip: 'Refresh Server Connection',
+            tooltip: 'Refresh Wallet & History',
             onPressed: _initializeGatewaySafely,
             icon: const Icon(Icons.refresh_rounded),
           ),
           IconButton(
+            tooltip: widget.isDarkMode ? 'Light Mode' : 'Dark Mode',
             onPressed: widget.onToggleTheme,
-            icon: Icon(widget.isDarkMode ? Icons.light_mode : Icons.dark_mode),
+            icon: Icon(
+              widget.isDarkMode
+                  ? Icons.light_mode_rounded
+                  : Icons.dark_mode_rounded,
+            ),
           ),
         ],
       ),
-      body: _isInitializing
-          ? const Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircularProgressIndicator(),
-                  SizedBox(height: 12),
-                  Text(
-                    'Starting Recharge Expres securely...',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                ],
+      body: SafeArea(
+        child: _isInitializing
+            ? const Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator(),
+                    SizedBox(height: 12),
+                    Text(
+                      'Loading your Recharge Expres wallet...',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              )
+            : LayoutBuilder(
+                builder: (context, constraints) {
+                  final double width = constraints.maxWidth;
+                  final double horizontalPad = width < 360 ? 12 : 16;
+                  return Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 740),
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        child: KeyedSubtree(
+                          key: ValueKey('tab_$_currentTab'),
+                          child: _buildCurrentTabBody(width, horizontalPad),
+                        ),
+                      ),
+                    ),
+                  );
+                },
               ),
-            )
-          : _buildCurrentTabBody(),
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentTab,
         onDestinationSelected: (idx) {
           setState(() => _currentTab = idx);
-          if (idx == 3) {
-            _initializeGatewaySafely();
+          if (idx == 3 || idx == 0) {
+            _initializeGatewaySafely(silent: true);
           }
         },
         destinations: const [
@@ -1103,23 +1316,23 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     );
   }
 
-  Widget _buildCurrentTabBody() {
+  Widget _buildCurrentTabBody(double screenWidth, double horizontalPad) {
     switch (_currentTab) {
       case 0:
-        return _buildHomeDashboard();
+        return _buildHomeDashboard(screenWidth, horizontalPad);
       case 1:
-        return _buildMobileRechargeTab();
+        return _buildMobileRechargeTab(horizontalPad);
       case 2:
-        return _buildDthAndBillsTab();
+        return _buildDthAndBillsTab(horizontalPad);
       case 3:
-        return _buildHistoryTab();
+        return _buildHistoryTab(horizontalPad);
       case 4:
       default:
-        return _buildProfileTab();
+        return _buildProfileTab(horizontalPad);
     }
   }
 
-  Widget _buildHomeDashboard() {
+  Widget _buildHomeDashboard(double screenWidth, double horizontalPad) {
     final filteredServices = _services
         .where(
           (s) => s['name']
@@ -1129,18 +1342,68 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         )
         .toList();
 
+    final int gridCols = screenWidth < 350
+        ? 3
+        : screenWidth >= 600
+            ? 4
+            : 4;
+
     return RefreshIndicator(
       onRefresh: _initializeGatewaySafely,
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.all(horizontalPad),
         children: [
           _buildStatusBanner(),
+          if (_walletCreditBanner != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFDCFCE7),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFF86EFAC)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.volume_up_rounded,
+                    color: Color(0xFF15803D),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      _walletCreditBanner!,
+                      style: const TextStyle(
+                        color: Color(0xFF14532D),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () =>
+                        setState(() => _walletCreditBanner = null),
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: Color(0xFF15803D),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           _buildWalletCard(),
           const SizedBox(height: 16),
           _buildSearchField(),
-          const SizedBox(height: 20),
-          _buildServiceGrid(filteredServices),
+          const SizedBox(height: 18),
+          const Text(
+            'Quick Recharge & Bill Payments',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 12),
+          _buildServiceGrid(filteredServices, gridCols),
         ],
       ),
     );
@@ -1166,7 +1429,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             _isBackendOnline
                 ? Icons.verified_rounded
                 : Icons.wifi_tethering_error_rounded,
-            size: 18,
+            size: 19,
             color: _isBackendOnline
                 ? const Color(0xFF059669)
                 : const Color(0xFFD97706),
@@ -1176,7 +1439,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             child: Text(
               _connectionBanner,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: FontWeight.w700,
                 color: _isBackendOnline
                     ? const Color(0xFF065F46)
@@ -1184,22 +1447,30 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               ),
             ),
           ),
+          if (!_isBackendOnline)
+            TextButton(
+              onPressed: _initializeGatewaySafely,
+              child: const Text(
+                'Retry',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
         ],
       ),
     );
   }
 
-  Widget _buildMobileRechargeTab() {
+  Widget _buildMobileRechargeTab(double horizontalPad) {
     final double parsedAmt =
         double.tryParse(_mobileAmountController.text.trim()) ?? 0;
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.all(horizontalPad),
       children: [
         _buildWalletCard(),
         const SizedBox(height: 16),
         Container(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
             color: Theme.of(context).cardColor,
             borderRadius: BorderRadius.circular(20),
@@ -1210,31 +1481,26 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             children: [
               const Text(
                 'Mobile Prepaid Recharge',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
               TextField(
                 controller: _mobileController,
-                keyboardType: TextInputType.number,
+                keyboardType: TextInputType.phone,
                 maxLength: 10,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: InputDecoration(
+                decoration: const InputDecoration(
                   labelText: '10-Digit Mobile Number',
-                  prefixIcon: const Icon(Icons.phone_android_rounded),
+                  prefixIcon: Icon(Icons.phone_android_rounded),
                   counterText: '',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
               DropdownButtonFormField<String>(
                 value: _selectedOperator,
-                decoration: InputDecoration(
+                isExpanded: true,
+                decoration: const InputDecoration(
                   labelText: 'Select Telecom Operator',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
                 ),
                 items: const [
                   DropdownMenuItem(
@@ -1262,29 +1528,29 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   if (val != null) setState(() => _selectedOperator = val);
                 },
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
               TextField(
                 controller: _mobileAmountController,
                 keyboardType: TextInputType.number,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  labelText: 'Enter Recharge Amount (₹10 – ₹10,000)',
+                decoration: const InputDecoration(
+                  labelText: 'Recharge Amount (₹10 – ₹10,000)',
                   prefixText: '₹ ',
-                  prefixIcon: const Icon(Icons.currency_rupee_rounded),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
+                  prefixIcon: Icon(Icons.currency_rupee_rounded),
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: _quickMobileAmounts.map((amt) {
                   final bool isSelected = parsedAmt.toInt() == amt;
                   return ChoiceChip(
-                    label: Text('₹$amt'),
+                    label: Text(
+                      '₹$amt',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
                     selected: isSelected,
                     onSelected: (_) {
                       setState(() {
@@ -1294,17 +1560,14 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   );
                 }).toList(),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 18),
               SizedBox(
                 width: double.infinity,
+                height: 54,
                 child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF1D4ED8),
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 15),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
                   ),
                   onPressed: _isProcessingPayment
                       ? null
@@ -1325,7 +1588,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     _isProcessingPayment
                         ? 'Processing Recharge...'
                         : 'Proceed to Recharge ₹${parsedAmt > 0 ? parsedAmt.toStringAsFixed(0) : "0"}',
-                    style: const TextStyle(fontWeight: FontWeight.w800),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 16,
+                    ),
                   ),
                 ),
               ),
@@ -1336,17 +1602,17 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     );
   }
 
-  Widget _buildDthAndBillsTab() {
+  Widget _buildDthAndBillsTab(double horizontalPad) {
     final double dthAmt =
         double.tryParse(_dthAmountController.text.trim()) ?? 0;
     final double billAmt =
         double.tryParse(_billAmountController.text.trim()) ?? 0;
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.all(horizontalPad),
       children: [
         Container(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
             color: Theme.of(context).cardColor,
             borderRadius: BorderRadius.circular(20),
@@ -1357,16 +1623,14 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             children: [
               const Text(
                 'DTH Television Recharge',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
               DropdownButtonFormField<String>(
                 value: _selectedDthOperator,
-                decoration: InputDecoration(
+                isExpanded: true,
+                decoration: const InputDecoration(
                   labelText: 'Select DTH Operator',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
                 ),
                 items: const [
                   DropdownMenuItem(
@@ -1394,39 +1658,36 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   if (val != null) setState(() => _selectedDthOperator = val);
                 },
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
               TextField(
                 controller: _dthSubscriberController,
                 keyboardType: TextInputType.number,
-                decoration: InputDecoration(
+                decoration: const InputDecoration(
                   labelText: 'Subscriber ID / Customer ID',
-                  prefixIcon: const Icon(Icons.tv_rounded),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
+                  prefixIcon: Icon(Icons.tv_rounded),
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
               TextField(
                 controller: _dthAmountController,
                 keyboardType: TextInputType.number,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
+                decoration: const InputDecoration(
                   labelText: 'DTH Recharge Amount (₹50 – ₹25,000)',
                   prefixText: '₹ ',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: _quickDthAmounts.map((amt) {
                   return ChoiceChip(
-                    label: Text('₹$amt'),
+                    label: Text(
+                      '₹$amt',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
                     selected: dthAmt.toInt() == amt,
                     onSelected: (_) {
                       setState(() {
@@ -1436,17 +1697,14 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   );
                 }).toList(),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               SizedBox(
                 width: double.infinity,
+                height: 54,
                 child: ElevatedButton(
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF7C3AED),
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
                   ),
                   onPressed: _isProcessingPayment
                       ? null
@@ -1464,7 +1722,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         },
                   child: Text(
                     'Recharge DTH ₹${dthAmt.toStringAsFixed(0)}',
-                    style: const TextStyle(fontWeight: FontWeight.w800),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 16,
+                    ),
                   ),
                 ),
               ),
@@ -1473,7 +1734,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         ),
         const SizedBox(height: 16),
         Container(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
             color: Theme.of(context).cardColor,
             borderRadius: BorderRadius.circular(20),
@@ -1484,42 +1745,33 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             children: [
               const Text(
                 'BBPS Utility Bill Payment',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
               TextField(
                 controller: _consumerIdController,
                 decoration: InputDecoration(
                   labelText: 'Consumer / Account Number ($_selectedBiller)',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
               TextField(
                 controller: _billAmountController,
                 keyboardType: TextInputType.number,
                 onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
+                decoration: const InputDecoration(
                   labelText: 'Payable Bill Amount (₹10 – ₹2,00,000)',
                   prefixText: '₹ ',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               SizedBox(
                 width: double.infinity,
+                height: 54,
                 child: ElevatedButton(
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF0F52BA),
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
                   ),
                   onPressed: _isProcessingPayment
                       ? null
@@ -1537,7 +1789,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         },
                   child: Text(
                     'Confirm & Pay Bill ₹${billAmt.toStringAsFixed(0)}',
-                    style: const TextStyle(fontWeight: FontWeight.w800),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 16,
+                    ),
                   ),
                 ),
               ),
@@ -1548,7 +1803,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     );
   }
 
-  Widget _buildHistoryTab() {
+  Widget _buildHistoryTab(double horizontalPad) {
     final now = DateTime.now();
     final filtered = _transactions.where((item) {
       final status = _canonicalStatus(item);
@@ -1589,18 +1844,13 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     return RefreshIndicator(
       onRefresh: _initializeGatewaySafely,
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.all(horizontalPad),
         children: [
           TextField(
             onChanged: (v) => setState(() => _historySearch = v),
-            decoration: InputDecoration(
+            decoration: const InputDecoration(
               hintText: 'Search by Mobile Number or Transaction ID...',
-              prefixIcon: const Icon(Icons.search_rounded),
-              filled: true,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide.none,
-              ),
+              prefixIcon: Icon(Icons.search_rounded),
             ),
           ),
           const SizedBox(height: 10),
@@ -1657,19 +1907,19 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 children: [
                   Icon(
                     Icons.receipt_long_rounded,
-                    size: 40,
+                    size: 42,
                     color: Color(0xFF94A3B8),
                   ),
                   SizedBox(height: 10),
                   Text(
                     'No recharge transactions found',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
                   ),
                   SizedBox(height: 4),
                   Text(
                     'Pull down to refresh or complete a live recharge to see real records here.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                    style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
                   ),
                 ],
               ),
@@ -1693,7 +1943,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   borderRadius: BorderRadius.circular(18),
                   onTap: () => _openTransactionDetailsSheet(item),
                   child: Container(
-                    padding: const EdgeInsets.all(14),
+                    padding: const EdgeInsets.all(15),
                     decoration: BoxDecoration(
                       color: Theme.of(context).cardColor,
                       borderRadius: BorderRadius.circular(18),
@@ -1714,14 +1964,14 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                         .toString(),
                                     style: const TextStyle(
                                       fontWeight: FontWeight.w800,
-                                      fontSize: 14,
+                                      fontSize: 15,
                                     ),
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
                                     '${item['mobileNumber'] ?? item['targetIdentifier'] ?? ''} · ${item['transactionId'] ?? item['txnRef'] ?? ''}',
                                     style: const TextStyle(
-                                      fontSize: 11,
+                                      fontSize: 12,
                                       color: Color(0xFF64748B),
                                     ),
                                   ),
@@ -1735,7 +1985,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                   '₹${amount.toStringAsFixed(2)}',
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w900,
-                                    fontSize: 15,
+                                    fontSize: 16,
                                   ),
                                 ),
                                 Text(
@@ -1754,18 +2004,20 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              '${_formatDateTime(item['createdAt']?.toString())} · ${item['paymentMethod'] ?? 'Wallet'}',
-                              style: const TextStyle(
-                                fontSize: 10,
-                                color: Color(0xFF64748B),
+                            Flexible(
+                              child: Text(
+                                '${_formatDateTime(item['createdAt']?.toString())} · ${item['paymentMethod'] ?? 'Wallet'}',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: Color(0xFF64748B),
+                                ),
                               ),
                             ),
                             if (status == 'SUCCESS' && commission > 0)
                               Text(
                                 'Comm: +₹${commission.toStringAsFixed(2)}',
                                 style: const TextStyle(
-                                  fontSize: 10,
+                                  fontSize: 11,
                                   fontWeight: FontWeight.w700,
                                   color: Color(0xFF059669),
                                 ),
@@ -1774,7 +2026,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                               const Text(
                                 'REFUNDED TO WALLET',
                                 style: TextStyle(
-                                  fontSize: 10,
+                                  fontSize: 11,
                                   fontWeight: FontWeight.w800,
                                   color: Color(0xFF2563EB),
                                 ),
@@ -1792,9 +2044,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     );
   }
 
-  Widget _buildProfileTab() {
+  Widget _buildProfileTab(double horizontalPad) {
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.all(horizontalPad),
       children: [
         Container(
           padding: const EdgeInsets.all(20),
@@ -1803,34 +2055,126 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             borderRadius: BorderRadius.circular(20),
             border: Border.all(color: const Color(0xFFDBEAFE)),
           ),
-          child: const Column(
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'SANJIT BADYAKAR',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                widget.session.fullName,
+                style: const TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w900,
+                ),
               ),
-              SizedBox(height: 4),
+              const SizedBox(height: 4),
               Text(
-                'Owner & Verified Merchant · User ID: 9101779375',
-                style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                'Mobile: ${widget.session.mobile.isNotEmpty ? widget.session.mobile : "Verified"} · Role: ${widget.session.role.toUpperCase()}',
+                style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
               ),
-              Divider(height: 24),
+              const Divider(height: 24),
               Text(
-                'Package Name: com.recharge.expresdev',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                'Account ID: ${widget.session.userId}',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-              SizedBox(height: 6),
-              Text(
-                'Paytm Merchant UPI: paytmqr6c05fz@ptys',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              const SizedBox(height: 6),
+              const Text(
+                'Package Name: com.recharge.expresdev (v2.8.0)',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
               ),
-              SizedBox(height: 6),
-              Text(
+              const SizedBox(height: 6),
+              const Text(
                 'Gateway: Live Saral Recharge API Partner V1 (Server-Secured)',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
               ),
             ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Theme.of(context).cardColor,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Sound, Voice & Display Settings',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Recharge Sound Alerts'),
+                subtitle: const Text(
+                  'Play distinct tones for Success, Pending, and Failed',
+                ),
+                value: _soundEnabled,
+                onChanged: (val) {
+                  setState(() => _soundEnabled = val);
+                  NativeSoundVoiceService.setSoundEnabled(val);
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Wallet Money Received Voice Alert'),
+                subtitle: const Text(
+                  'Announce aloud when money is credited to your wallet',
+                ),
+                value: _voiceEnabled,
+                onChanged: (val) {
+                  setState(() => _voiceEnabled = val);
+                  NativeSoundVoiceService.setVoiceEnabled(val);
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Dark Mode'),
+                subtitle: const Text('Switch between Light and Dark theme'),
+                value: widget.isDarkMode,
+                onChanged: (_) => widget.onToggleTheme(),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    NativeSoundVoiceService.announceWalletMoneyReceived(
+                      creditedAmount: 500,
+                      updatedBalance: _walletBalance,
+                    );
+                  },
+                  icon: const Icon(Icons.volume_up_rounded),
+                  label: const Text(
+                    'Test Wallet Voice Notification',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        SizedBox(
+          width: double.infinity,
+          height: 52,
+          child: ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () async {
+              await widget.onSignOut();
+            },
+            icon: const Icon(Icons.logout_rounded),
+            label: const Text(
+              'Sign Out',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+            ),
           ),
         ),
       ],
@@ -1848,8 +2192,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         ),
         borderRadius: BorderRadius.circular(24),
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 12,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1864,7 +2211,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 28,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w900,
                 ),
               ),
             ],
@@ -1873,7 +2220,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.white,
               foregroundColor: const Color(0xFF0A2E6E),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
               ),
@@ -1882,7 +2229,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             icon: const Icon(Icons.sync_rounded, size: 18),
             label: const Text(
               'Sync Wallet',
-              style: TextStyle(fontWeight: FontWeight.w700),
+              style: TextStyle(fontWeight: FontWeight.w800),
             ),
           ),
         ],
@@ -1893,28 +2240,23 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   Widget _buildSearchField() {
     return TextField(
       onChanged: (val) => setState(() => _searchQuery = val),
-      decoration: InputDecoration(
+      decoration: const InputDecoration(
         hintText: 'Search mobile, DTH, electricity, FASTag...',
-        prefixIcon: const Icon(Icons.search_rounded),
-        filled: true,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide.none,
-        ),
+        prefixIcon: Icon(Icons.search_rounded),
       ),
     );
   }
 
-  Widget _buildServiceGrid(List<Map<String, dynamic>> items) {
+  Widget _buildServiceGrid(List<Map<String, dynamic>> items, int crossAxisCount) {
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       itemCount: items.length,
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 4,
-        mainAxisSpacing: 14,
-        crossAxisSpacing: 12,
-        childAspectRatio: 0.82,
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: crossAxisCount,
+        mainAxisSpacing: 12,
+        crossAxisSpacing: 10,
+        childAspectRatio: crossAxisCount <= 3 ? 0.92 : 0.80,
       ),
       itemBuilder: (context, index) {
         final item = items[index];
@@ -1933,6 +2275,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           child: Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
+              color: Theme.of(context).cardColor,
               borderRadius: BorderRadius.circular(18),
               border: Border.all(color: const Color(0xFFE2E8F0)),
             ),
@@ -1942,7 +2285,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 Icon(
                   item['icon'] as IconData,
                   color: const Color(0xFF0F52BA),
-                  size: 26,
+                  size: 28,
                 ),
                 const SizedBox(height: 8),
                 Text(
@@ -1951,8 +2294,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ],

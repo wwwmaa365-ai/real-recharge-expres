@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'core/services/auth_session_service.dart';
+import 'core/services/native_sound_voice_service.dart';
 import 'core/theme/app_theme.dart';
+import 'features/auth/presentation/screens/login_register_screen.dart';
 import 'features/home/presentation/screens/customer_home_screen.dart';
 
 void main() {
@@ -71,15 +73,6 @@ void main() {
         );
       };
 
-      try {
-        await SystemChrome.setPreferredOrientations([
-          DeviceOrientation.portraitUp,
-          DeviceOrientation.portraitDown,
-        ]);
-      } catch (e) {
-        debugPrint('Orientation lock skipped: $e');
-      }
-
       runApp(const RechargeExpresApp());
     },
     (Object error, StackTrace stackTrace) {
@@ -88,8 +81,7 @@ void main() {
   );
 }
 
-/// Real class named `MyApp` so any default Flutter `test/widget_test.dart`
-/// calling `await tester.pumpWidget(const MyApp());` compiles cleanly.
+/// Real class named `MyApp` so any default Flutter widget test compiles cleanly.
 class MyApp extends RechargeExpresApp {
   const MyApp({super.key});
 }
@@ -104,21 +96,54 @@ class RechargeExpresApp extends StatefulWidget {
 class _RechargeExpresAppState extends State<RechargeExpresApp> {
   ThemeMode _themeMode = ThemeMode.light;
   bool _showSplash = true;
+  AppUserSession? _session;
+  double? _initialBalance;
 
   @override
   void initState() {
     super.initState();
-    Timer(const Duration(milliseconds: 1400), () {
-      if (mounted) {
-        setState(() => _showSplash = false);
-      }
+    _bootstrapAppFast();
+  }
+
+  Future<void> _bootstrapAppFast() async {
+    final results = await Future.wait<dynamic>([
+      AuthSessionService.loadDarkMode(),
+      AuthSessionService.loadSavedSession(),
+      NativeSoundVoiceService.loadPreferences(),
+      Future<void>.delayed(const Duration(milliseconds: 850)),
+    ]);
+
+    if (!mounted) return;
+    final bool isDark = results[0] == true;
+    final AppUserSession? savedSession = results[1] as AppUserSession?;
+    setState(() {
+      _themeMode = isDark ? ThemeMode.dark : ThemeMode.light;
+      _session = savedSession;
+      _showSplash = false;
     });
   }
 
   void _toggleTheme() {
+    final bool nextDark = _themeMode == ThemeMode.light;
     setState(() {
-      _themeMode =
-          _themeMode == ThemeMode.light ? ThemeMode.dark : ThemeMode.light;
+      _themeMode = nextDark ? ThemeMode.dark : ThemeMode.light;
+    });
+    AuthSessionService.saveDarkMode(nextDark);
+  }
+
+  void _handleAuthenticated(AppUserSession session, double? initialBalance) {
+    setState(() {
+      _session = session;
+      _initialBalance = initialBalance;
+    });
+  }
+
+  Future<void> _handleSignOut() async {
+    await AuthSessionService.clearSession();
+    if (!mounted) return;
+    setState(() {
+      _session = null;
+      _initialBalance = null;
     });
   }
 
@@ -130,12 +155,38 @@ class _RechargeExpresAppState extends State<RechargeExpresApp> {
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       themeMode: _themeMode,
-      home: _showSplash
-          ? const RechargeExpresSplashScreen()
-          : CustomerHomeScreen(
-              isDarkMode: _themeMode == ThemeMode.dark,
-              onToggleTheme: _toggleTheme,
-            ),
+      // Support accessibility font scaling cleanly across small to extra-large screens
+      builder: (context, child) {
+        final mediaQuery = MediaQuery.of(context);
+        final clampedScaler = mediaQuery.textScaler.clamp(
+          minScaleFactor: 0.85,
+          maxScaleFactor: 1.45,
+        );
+        return MediaQuery(
+          data: mediaQuery.copyWith(textScaler: clampedScaler),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
+      home: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 280),
+        child: _showSplash
+            ? const RechargeExpresSplashScreen(key: ValueKey('splash'))
+            : _session == null
+                ? LoginRegisterScreen(
+                    key: const ValueKey('auth'),
+                    isDarkMode: _themeMode == ThemeMode.dark,
+                    onToggleTheme: _toggleTheme,
+                    onAuthenticated: _handleAuthenticated,
+                  )
+                : CustomerHomeScreen(
+                    key: ValueKey('home_${_session!.userId}'),
+                    session: _session!,
+                    initialWalletBalance: _initialBalance,
+                    isDarkMode: _themeMode == ThemeMode.dark,
+                    onToggleTheme: _toggleTheme,
+                    onSignOut: _handleSignOut,
+                  ),
+      ),
     );
   }
 }
@@ -164,21 +215,29 @@ class RechargeExpresSplashScreen extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Container(
-                width: 84,
-                height: 84,
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.15),
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(
-                    color: Colors.white.withOpacity(0.35),
-                    width: 2,
+              TweenAnimationBuilder<double>(
+                tween: Tween<double>(begin: 0.85, end: 1.0),
+                duration: const Duration(milliseconds: 450),
+                curve: Curves.easeOutBack,
+                builder: (context, scale, child) {
+                  return Transform.scale(scale: scale, child: child);
+                },
+                child: Container(
+                  width: 88,
+                  height: 88,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.15),
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(
+                      color: Colors.white.withOpacity(0.35),
+                      width: 2,
+                    ),
                   ),
-                ),
-                child: const Icon(
-                  Icons.bolt_rounded,
-                  color: Color(0xFFFACC15),
-                  size: 48,
+                  child: const Icon(
+                    Icons.bolt_rounded,
+                    color: Color(0xFFFACC15),
+                    size: 50,
+                  ),
                 ),
               ),
               const SizedBox(height: 18),
@@ -196,7 +255,7 @@ class RechargeExpresSplashScreen extends StatelessWidget {
                 'Fast Mobile, DTH & BBPS Bill Payments',
                 style: TextStyle(
                   color: Color(0xFFBFDBFE),
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -207,15 +266,6 @@ class RechargeExpresSplashScreen extends StatelessWidget {
                 child: CircularProgressIndicator(
                   strokeWidth: 3,
                   valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                ),
-              ),
-              const SizedBox(height: 20),
-              const Text(
-                'Owner: SANJIT BADYAKAR · Live Gateway Ready',
-                style: TextStyle(
-                  color: Colors.white70,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
                 ),
               ),
             ],

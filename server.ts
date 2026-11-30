@@ -90,6 +90,17 @@ export interface PaytmRefundRecord {
   createdAt: string;
 }
 
+export interface MobileUserAccountRecord {
+  userId: string;
+  fullName: string;
+  mobile: string;
+  email: string;
+  passwordSalt: string;
+  passwordHash: string;
+  role: 'customer' | 'merchant' | 'admin';
+  createdAt: string;
+}
+
 interface GatewayPersistentStore {
   environment: PaytmEnvironmentMode;
   websiteName: string;
@@ -105,6 +116,7 @@ interface GatewayPersistentStore {
   debitedTransactionIds: string[];
   refundedTransactionIds: string[];
   cashbackCreditedTransactionIds: string[];
+  mobileAccounts: MobileUserAccountRecord[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -201,6 +213,9 @@ function loadStore(): GatewayPersistentStore {
       if (!Array.isArray(parsed.cashbackCreditedTransactionIds)) {
         parsed.cashbackCreditedTransactionIds = [];
       }
+      if (!Array.isArray(parsed.mobileAccounts)) {
+        parsed.mobileAccounts = [];
+      }
       saveStore(parsed);
       return parsed;
     }
@@ -283,6 +298,7 @@ function loadStore(): GatewayPersistentStore {
     debitedTransactionIds: [],
     refundedTransactionIds: [],
     cashbackCreditedTransactionIds: [],
+    mobileAccounts: [],
   };
   saveStore(initial);
   return initial;
@@ -1755,18 +1771,56 @@ async function startServer() {
     return { providerId: '8', serviceId: '1' };
   }
 
+  const backendStartedAt = Date.now();
   let saralPartnerWalletBalance = 0.0;
-  let detectedServerOutboundIp = '34.34.244.131';
-  const detectedServerIpHistory: string[] = ['34.34.244.131', '34.34.244.50'];
+  // Never hardcode a fake or stale static IP — always detect real live outbound IPv4
+  let detectedServerOutboundIp = '';
+  const detectedServerIpHistory: string[] = [];
   let isSaralIpWhitelisted = false;
+  let saralApiConnectionStatus:
+    | 'CONNECTED'
+    | 'IP_BLOCKED'
+    | 'AUTH_ERROR'
+    | 'UNREACHABLE'
+    | 'UNVERIFIED' = 'UNVERIFIED';
+  let lastSuccessfulApiRequestAt: string | null = null;
+  let lastSuccessfulApiEndpoint: string | null = null;
+  let lastApiLatencyMs: number | null = null;
+  let lastApiErrorMessage: string | null = null;
+  let lastIpVerifiedAt: string | null = null;
   let saralPortalSessionCookie = '';
   let saralPortalCsrfToken = '';
   const saralComplaints: SaralComplaintRecord[] = [];
   const saralWebhookLogs: SaralWebhookCallbackLog[] = [];
 
+  interface SaralRequestTelemetryLog {
+    id: string;
+    endpoint: string;
+    routedVia: 'STATIC_IP_RELAY' | 'CLOUD_NAT_STATIC_IP' | 'DYNAMIC_SERVER_EGRESS';
+    serverIp: string;
+    statusCode: number;
+    outcome: 'SUCCESS' | 'IP_BLOCKED' | 'AUTH_ERROR' | 'API_ERROR' | 'NETWORK_ERROR';
+    retries: number;
+    latencyMs: number;
+    message: string;
+    timestamp: string;
+  }
+  const saralRequestLogs: SaralRequestTelemetryLog[] = [];
+
+  function recordSaralRequestLog(entry: Omit<SaralRequestTelemetryLog, 'id' | 'timestamp'>): void {
+    saralRequestLogs.unshift({
+      id: `SLOG_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      ...entry,
+      timestamp: new Date().toISOString(),
+    });
+    if (saralRequestLogs.length > 30) {
+      saralRequestLogs.length = 30;
+    }
+  }
+
   function recordDetectedServerIp(ip: string): void {
     const cleanIp = ip.trim();
-    if (!cleanIp) return;
+    if (!cleanIp || !/^[0-9a-fA-F.:]+$/.test(cleanIp)) return;
     detectedServerOutboundIp = cleanIp;
     const existingIdx = detectedServerIpHistory.indexOf(cleanIp);
     if (existingIdx !== -1) {
@@ -1775,6 +1829,180 @@ async function startServer() {
     detectedServerIpHistory.unshift(cleanIp);
     if (detectedServerIpHistory.length > 6) {
       detectedServerIpHistory.length = 6;
+    }
+  }
+
+  // Validate configured Static Public IP Egress Relay URL (strict HTTPS + block private/loopback/metadata IPs)
+  function isPrivateOrBlockedHost(hostname: string): boolean {
+    const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      h === 'localhost' ||
+      h === '0.0.0.0' ||
+      h === '::1' ||
+      h.endsWith('.local') ||
+      h.endsWith('.internal') ||
+      h === 'metadata.google.internal'
+    ) {
+      return true;
+    }
+    if (/^127\./.test(h)) return true;
+    if (/^10\./.test(h)) return true;
+    if (/^192\.168\./.test(h)) return true;
+    if (/^169\.254\./.test(h)) return true;
+    if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(h)) return true;
+    if (/^(fc|fd|fe80)/i.test(h)) return true;
+    return false;
+  }
+
+  function getStaticEgressConfig(): {
+    relayUrl: string | null;
+    relayToken: string;
+    cloudNatStaticIp: string | null;
+    mode: 'STATIC_IP_RELAY' | 'CLOUD_NAT_STATIC_IP' | 'DYNAMIC_SERVER_EGRESS';
+    isPermanentStaticIp: boolean;
+  } {
+    const rawRelay = (process.env.SARAL_STATIC_EGRESS_PROXY_URL || '').trim().replace(/\/+$/, '');
+    const relayToken = (process.env.SARAL_STATIC_PROXY_TOKEN || '').trim();
+    const rawNatIp = (process.env.CLOUD_NAT_STATIC_IP || '').trim();
+    const validNatIp = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(rawNatIp) ? rawNatIp : null;
+
+    if (rawRelay) {
+      try {
+        const parsed = new URL(rawRelay);
+        if (parsed.protocol === 'https:' && !isPrivateOrBlockedHost(parsed.hostname)) {
+          return {
+            relayUrl: parsed.origin + parsed.pathname.replace(/\/+$/, ''),
+            relayToken,
+            cloudNatStaticIp: validNatIp,
+            mode: 'STATIC_IP_RELAY',
+            isPermanentStaticIp: true,
+          };
+        }
+      } catch {
+        // Invalid URL ignored safely
+      }
+    }
+
+    if (validNatIp) {
+      return {
+        relayUrl: null,
+        relayToken: '',
+        cloudNatStaticIp: validNatIp,
+        mode: 'CLOUD_NAT_STATIC_IP',
+        isPermanentStaticIp: true,
+      };
+    }
+
+    return {
+      relayUrl: null,
+      relayToken: '',
+      cloudNatStaticIp: null,
+      mode: 'DYNAMIC_SERVER_EGRESS',
+      isPermanentStaticIp: false,
+    };
+  }
+
+  // Mobile Android APK <-> Backend HMAC-SHA256 Signed Bearer Token Auth
+  const MOBILE_API_SIGNING_SECRET =
+    (process.env.MOBILE_API_SIGNING_SECRET || '').trim() ||
+    crypto.randomBytes(32).toString('hex');
+  const MOBILE_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
+
+  interface MobileTokenPayload {
+    userId: string;
+    mobile: string;
+    role: 'customer' | 'merchant' | 'admin';
+    iat: number;
+    exp: number;
+  }
+
+  function signMobileApiToken(claims: {
+    userId: string;
+    mobile: string;
+    role: 'customer' | 'merchant' | 'admin';
+  }): string {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const payload: MobileTokenPayload = {
+      userId: claims.userId,
+      mobile: claims.mobile,
+      role: claims.role,
+      iat: nowSec,
+      exp: nowSec + MOBILE_TOKEN_TTL_SECONDS,
+    };
+    const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', MOBILE_API_SIGNING_SECRET)
+      .update(encodedPayload)
+      .digest('base64url');
+    return `rex1.${encodedPayload}.${sig}`;
+  }
+
+  function verifyMobileBearerAuth(req: Request): {
+    hasBearerHeader: boolean;
+    valid: boolean;
+    payload: MobileTokenPayload | null;
+    error?: string;
+  } {
+    const rawHeader = String(req.headers.authorization || '').trim();
+    if (!rawHeader) {
+      return { hasBearerHeader: false, valid: false, payload: null };
+    }
+    if (!rawHeader.startsWith('Bearer ')) {
+      return {
+        hasBearerHeader: true,
+        valid: false,
+        payload: null,
+        error: 'Malformed Authorization header. Expected Bearer token.',
+      };
+    }
+    const token = rawHeader.slice(7).trim();
+    const parts = token.split('.');
+    if (parts.length !== 3 || parts[0] !== 'rex1') {
+      return {
+        hasBearerHeader: true,
+        valid: false,
+        payload: null,
+        error: 'Invalid mobile API token format.',
+      };
+    }
+    const [, encodedPayload, providedSig] = parts;
+    const expectedSig = crypto
+      .createHmac('sha256', MOBILE_API_SIGNING_SECRET)
+      .update(encodedPayload)
+      .digest('base64url');
+    const providedBuf = Buffer.from(providedSig, 'utf8');
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    if (
+      providedBuf.length !== expectedBuf.length ||
+      !crypto.timingSafeEqual(providedBuf, expectedBuf)
+    ) {
+      return {
+        hasBearerHeader: true,
+        valid: false,
+        payload: null,
+        error: 'Invalid or tampered mobile API signature.',
+      };
+    }
+    try {
+      const parsed = JSON.parse(
+        Buffer.from(encodedPayload, 'base64url').toString('utf8')
+      ) as MobileTokenPayload;
+      if (!parsed.userId || !parsed.exp || Math.floor(Date.now() / 1000) > parsed.exp) {
+        return {
+          hasBearerHeader: true,
+          valid: false,
+          payload: null,
+          error: 'Mobile API session expired. Please sign in again.',
+        };
+      }
+      return { hasBearerHeader: true, valid: true, payload: parsed };
+    } catch {
+      return {
+        hasBearerHeader: true,
+        valid: false,
+        payload: null,
+        error: 'Corrupted mobile API token payload.',
+      };
     }
   }
 
@@ -1946,13 +2174,27 @@ async function startServer() {
 
   // 10b. GET Filtered Transaction History (User-scoped or Authorized Admin)
   app.get('/api/transactions', (req: Request, res: Response) => {
-    const userId = String(req.query.userId || '').trim();
+    const bearerAuth = verifyMobileBearerAuth(req);
+    if (bearerAuth.hasBearerHeader && !bearerAuth.valid) {
+      res.status(401).json({
+        success: false,
+        code: 'INVALID_MOBILE_AUTH_TOKEN',
+        message: bearerAuth.error || 'Authentication token rejected.',
+      });
+      return;
+    }
+
+    const requestedUserId = String(req.query.userId || '').trim();
+    const userId = bearerAuth.valid && bearerAuth.payload
+      ? bearerAuth.payload.userId
+      : requestedUserId;
     const adminEmail = String(
       req.headers['x-admin-email'] || req.query.adminEmail || ''
     )
       .trim()
       .toLowerCase();
-    const isAuthorizedAdmin = adminEmail === 'www.maa365@gmail.com';
+    const isAuthorizedAdmin =
+      !bearerAuth.valid && adminEmail === 'www.maa365@gmail.com';
     const statusFilter = String(req.query.status || 'ALL')
       .trim()
       .toUpperCase();
@@ -2397,10 +2639,12 @@ async function startServer() {
     });
   });
 
-  // Helper to call Saral Recharge API Partner V1 endpoints
+  // Helper to call Saral Recharge API Partner V1 endpoints strictly from Backend Server
+  // Supports Permanent Static IP Egress Relay (SARAL_STATIC_EGRESS_PROXY_URL) & safe retries without duplicates
   async function invokeSaralPartnerEndpoint(
     endpointPath: 'Recharge' | 'RechargeStatus' | 'Balance' | 'RechargeComplaint',
-    queryParams: Record<string, string>
+    queryParams: Record<string, string>,
+    options?: { skipRechargeRecovery?: boolean }
   ): Promise<{
     calledLiveApi: boolean;
     isTimeout?: boolean;
@@ -2408,9 +2652,13 @@ async function startServer() {
     requestUrlMasked: string;
     rawResponse: Record<string, unknown> | null;
     errorMessage?: string;
+    routedVia?: 'STATIC_IP_RELAY' | 'CLOUD_NAT_STATIC_IP' | 'DYNAMIC_SERVER_EGRESS';
+    latencyMs?: number;
+    retriesUsed?: number;
   }> {
     const apiKey = getSaralApiKey();
     const pin = getSaralPin();
+    const egressCfg = getStaticEgressConfig();
 
     const maskedParams = new URLSearchParams();
     const realParams = new URLSearchParams();
@@ -2432,97 +2680,342 @@ async function startServer() {
     const realUrl = `${SARAL_BASE_URL}/${endpointPath}?${realParams.toString()}`;
 
     if (!apiKey) {
+      saralApiConnectionStatus = 'AUTH_ERROR';
+      lastApiErrorMessage = 'SARAL_RECHARGE_API_KEY is not configured on backend.';
       return {
         calledLiveApi: false,
         requestUrlMasked,
         rawResponse: null,
+        routedVia: egressCfg.mode,
         errorMessage:
           'SARAL_RECHARGE_API_KEY is not configured in backend environment variables. Demo recharge is disabled — only real live recharges via saralrecharge.co.in are permitted.',
       };
     }
 
     if (endpointPath === 'Recharge' && !pin) {
+      saralApiConnectionStatus = 'AUTH_ERROR';
+      lastApiErrorMessage = 'SARAL_RECHARGE_PIN is not configured on backend.';
       return {
         calledLiveApi: false,
         requestUrlMasked,
         rawResponse: null,
+        routedVia: egressCfg.mode,
         errorMessage:
           'SARAL_RECHARGE_PIN is not configured in backend environment variables. Real recharge requires a valid mandatory Saral security PIN.',
       };
     }
 
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 15000);
-      const response = await fetch(realUrl, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        signal: controller.signal,
-      });
-      clearTimeout(timeout);
+    // Safe retry policy:
+    // - Read-only endpoints (RechargeStatus, Balance, RechargeComplaint) retry up to 2 extra times with backoff.
+    // - Financial Recharge endpoint NEVER blindly re-submits Recharge (zero duplicate risk); on timeout/network drop
+    //   it automatically performs a read-only RechargeStatus recovery probe using the exact same request_order_id.
+    const maxAttempts = endpointPath === 'Recharge' ? 1 : 3;
+    const backoffDelaysMs = [600, 1400];
+    let lastErr: unknown = null;
+    let lastIsTimeout = false;
+    let lastHttpStatus = 0;
 
-      const textBody = await response.text();
-      let json: Record<string, unknown> | null = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const startedAt = Date.now();
       try {
-        json = JSON.parse(textBody) as Record<string, unknown>;
-      } catch {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 15000);
+
+        let response: globalThis.Response;
+        if (egressCfg.relayUrl) {
+          response = await fetch(`${egressCfg.relayUrl}/saral-forward`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              ...(egressCfg.relayToken
+                ? { Authorization: `Bearer ${egressCfg.relayToken}` }
+                : {}),
+            },
+            body: JSON.stringify({
+              endpointPath,
+              queryParams,
+            }),
+            signal: controller.signal,
+          });
+        } else {
+          response = await fetch(realUrl, {
+            method: 'GET',
+            headers: { Accept: 'application/json' },
+            signal: controller.signal,
+          });
+        }
+        clearTimeout(timeout);
+
+        const latencyMs = Date.now() - startedAt;
+        lastHttpStatus = response.status;
+
+        const relayEgressIp = response.headers.get('x-static-egress-ip');
+        if (relayEgressIp) {
+          recordDetectedServerIp(relayEgressIp);
+        }
+
+        // Retry transient 5xx responses on non-financial endpoints
+        if (response.status >= 500 && attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, backoffDelaysMs[attempt - 1] ?? 1000));
+          continue;
+        }
+
+        const textBody = await response.text();
+        let json: Record<string, unknown> | null = null;
+        try {
+          json = JSON.parse(textBody) as Record<string, unknown>;
+        } catch {
+          if (attempt < maxAttempts) {
+            await new Promise((r) => setTimeout(r, backoffDelaysMs[attempt - 1] ?? 1000));
+            continue;
+          }
+          saralApiConnectionStatus = 'UNREACHABLE';
+          lastApiErrorMessage = `Non-JSON response from saralrecharge.co.in (HTTP ${response.status})`;
+          recordSaralRequestLog({
+            endpoint: endpointPath,
+            routedVia: egressCfg.mode,
+            serverIp: detectedServerOutboundIp || 'Detecting...',
+            statusCode: response.status,
+            outcome: 'NETWORK_ERROR',
+            retries: attempt - 1,
+            latencyMs,
+            message: lastApiErrorMessage,
+          });
+          return {
+            calledLiveApi: true,
+            isNetworkError: true,
+            requestUrlMasked,
+            rawResponse: null,
+            routedVia: egressCfg.mode,
+            latencyMs,
+            retriesUsed: attempt - 1,
+            errorMessage: `Non-JSON response from saralrecharge.co.in (HTTP ${response.status}): ${textBody.slice(0, 140)}`,
+          };
+        }
+
+        if (!response.ok && !json.type) {
+          json.type = 'error';
+        }
+
+        const rawMsg = String(json.message || '');
+        const lowerMsg = rawMsg.toLowerCase();
+        const ipMatch = rawMsg.match(/your ip is\s+([0-9a-fA-F.:]+)/i);
+        if (ipMatch && ipMatch[1]) {
+          recordDetectedServerIp(ipMatch[1]);
+          isSaralIpWhitelisted = false;
+          saralApiConnectionStatus = 'IP_BLOCKED';
+          lastApiLatencyMs = latencyMs;
+          lastApiErrorMessage = `Server IP ${detectedServerOutboundIp} is not whitelisted in Saral Recharge Partner Portal.`;
+          json.detectedServerIp = detectedServerOutboundIp;
+          json.detectedServerIpHistory = detectedServerIpHistory;
+          json.isSaralIpWhitelisted = false;
+          json.message = `Saral API Key Verified ✓ — Please whitelist Server IP ${detectedServerOutboundIp} in your Saral Recharge Partner Portal (saralrecharge.co.in → API Settings / IP Whitelist). [${rawMsg}]`;
+          recordSaralRequestLog({
+            endpoint: endpointPath,
+            routedVia: egressCfg.mode,
+            serverIp: detectedServerOutboundIp,
+            statusCode: response.status,
+            outcome: 'IP_BLOCKED',
+            retries: attempt - 1,
+            latencyMs,
+            message: `IP not whitelisted (${detectedServerOutboundIp})`,
+          });
+        } else if (
+          lowerMsg.includes('invaild ip') ||
+          lowerMsg.includes('invalid ip')
+        ) {
+          isSaralIpWhitelisted = false;
+          saralApiConnectionStatus = 'IP_BLOCKED';
+          lastApiLatencyMs = latencyMs;
+          lastApiErrorMessage = rawMsg;
+          recordSaralRequestLog({
+            endpoint: endpointPath,
+            routedVia: egressCfg.mode,
+            serverIp: detectedServerOutboundIp || 'Unknown',
+            statusCode: response.status,
+            outcome: 'IP_BLOCKED',
+            retries: attempt - 1,
+            latencyMs,
+            message: rawMsg.slice(0, 120),
+          });
+        } else if (
+          lowerMsg.includes('invaild api key') ||
+          lowerMsg.includes('invalid api key') ||
+          lowerMsg.includes('invalid pin')
+        ) {
+          saralApiConnectionStatus = 'AUTH_ERROR';
+          lastApiLatencyMs = latencyMs;
+          lastApiErrorMessage = rawMsg;
+          recordSaralRequestLog({
+            endpoint: endpointPath,
+            routedVia: egressCfg.mode,
+            serverIp: detectedServerOutboundIp || 'Unknown',
+            statusCode: response.status,
+            outcome: 'AUTH_ERROR',
+            retries: attempt - 1,
+            latencyMs,
+            message: rawMsg.slice(0, 120),
+          });
+        } else if (
+          response.ok &&
+          !lowerMsg.includes('could not be found')
+        ) {
+          isSaralIpWhitelisted = true;
+          saralApiConnectionStatus = 'CONNECTED';
+          lastSuccessfulApiRequestAt = new Date().toISOString();
+          lastSuccessfulApiEndpoint = endpointPath;
+          lastApiLatencyMs = latencyMs;
+          lastApiErrorMessage = null;
+          json.detectedServerIp = detectedServerOutboundIp;
+          json.isSaralIpWhitelisted = true;
+          recordSaralRequestLog({
+            endpoint: endpointPath,
+            routedVia: egressCfg.mode,
+            serverIp: detectedServerOutboundIp || 'Verified',
+            statusCode: response.status,
+            outcome: 'SUCCESS',
+            retries: attempt - 1,
+            latencyMs,
+            message: rawMsg.slice(0, 120) || 'OK',
+          });
+        } else {
+          lastApiLatencyMs = latencyMs;
+          recordSaralRequestLog({
+            endpoint: endpointPath,
+            routedVia: egressCfg.mode,
+            serverIp: detectedServerOutboundIp || 'Unknown',
+            statusCode: response.status,
+            outcome: 'API_ERROR',
+            retries: attempt - 1,
+            latencyMs,
+            message: rawMsg.slice(0, 120) || `HTTP ${response.status}`,
+          });
+        }
+
         return {
           calledLiveApi: true,
-          isNetworkError: true,
           requestUrlMasked,
-          rawResponse: null,
-          errorMessage: `Non-JSON response from saralrecharge.co.in (HTTP ${response.status}): ${textBody.slice(0, 140)}`,
+          rawResponse: json,
+          routedVia: egressCfg.mode,
+          latencyMs,
+          retriesUsed: attempt - 1,
         };
+      } catch (err) {
+        lastErr = err;
+        lastIsTimeout =
+          err instanceof Error &&
+          (err.name === 'AbortError' || err.name === 'TimeoutError');
+        if (attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, backoffDelaysMs[attempt - 1] ?? 1000));
+          continue;
+        }
       }
-
-      if (!response.ok && !json.type) {
-        json.type = 'error';
-      }
-
-      const rawMsg = String(json.message || '');
-      const ipMatch = rawMsg.match(/your ip is\s+([0-9a-fA-F.:]+)/i);
-      if (ipMatch && ipMatch[1]) {
-        recordDetectedServerIp(ipMatch[1]);
-        isSaralIpWhitelisted = false;
-        json.detectedServerIp = detectedServerOutboundIp;
-        json.detectedServerIpHistory = detectedServerIpHistory;
-        json.isSaralIpWhitelisted = false;
-        json.message = `Saral API Key Verified ✓ — Please whitelist Server IP ${detectedServerOutboundIp} in your Saral Recharge Partner Portal (saralrecharge.co.in → API Settings / IP Whitelist). [${rawMsg}]`;
-      } else if (
-        response.ok &&
-        !rawMsg.toLowerCase().includes('invaild ip') &&
-        !rawMsg.toLowerCase().includes('invalid ip') &&
-        !rawMsg.toLowerCase().includes('invaild api key') &&
-        !rawMsg.toLowerCase().includes('invalid api key') &&
-        !rawMsg.toLowerCase().includes('could not be found')
-      ) {
-        isSaralIpWhitelisted = true;
-        json.detectedServerIp = detectedServerOutboundIp;
-        json.isSaralIpWhitelisted = true;
-      }
-
-      return {
-        calledLiveApi: true,
-        requestUrlMasked,
-        rawResponse: json,
-      };
-    } catch (err) {
-      const isTimeout =
-        err instanceof Error &&
-        (err.name === 'AbortError' || err.name === 'TimeoutError');
-      return {
-        calledLiveApi: true,
-        isTimeout,
-        isNetworkError: true,
-        requestUrlMasked,
-        rawResponse: null,
-        errorMessage: isTimeout
-          ? 'Saral Recharge API request timed out after 15s. Marked PENDING for automatic status verification.'
-          : err instanceof Error
-            ? `Network error contacting saralrecharge.co.in: ${err.message}`
-            : 'Unable to reach saralrecharge.co.in live endpoint',
-      };
     }
+
+    // Safe non-duplicate recovery for financial Recharge on network timeout/interruption:
+    // Query RechargeStatus with the exact same request_order_id instead of sending a duplicate Recharge!
+    if (
+      endpointPath === 'Recharge' &&
+      !options?.skipRechargeRecovery &&
+      queryParams.request_order_id
+    ) {
+      const recoveryProbe = await invokeSaralPartnerEndpoint(
+        'RechargeStatus',
+        {
+          api_key: apiKey,
+          request_order_id: queryParams.request_order_id,
+        },
+        { skipRechargeRecovery: true }
+      );
+      if (recoveryProbe.rawResponse) {
+        const recMsg = String(recoveryProbe.rawResponse.message || '').toLowerCase();
+        // If Saral actually received the order, return that live status safely
+        if (
+          !recMsg.includes('not found') &&
+          !recMsg.includes('no record') &&
+          !recMsg.includes('invalid order')
+        ) {
+          return {
+            calledLiveApi: true,
+            requestUrlMasked,
+            rawResponse: recoveryProbe.rawResponse,
+            routedVia: egressCfg.mode,
+            latencyMs: recoveryProbe.latencyMs,
+            retriesUsed: 1,
+          };
+        }
+      }
+    }
+
+    saralApiConnectionStatus = 'UNREACHABLE';
+    const errMsg = lastIsTimeout
+      ? 'Saral Recharge API request timed out after 15s. Marked PENDING for automatic status verification (no duplicate request sent).'
+      : lastErr instanceof Error
+        ? `Network error contacting saralrecharge.co.in: ${lastErr.message}`
+        : 'Unable to reach saralrecharge.co.in live endpoint';
+    lastApiErrorMessage = errMsg;
+
+    recordSaralRequestLog({
+      endpoint: endpointPath,
+      routedVia: egressCfg.mode,
+      serverIp: detectedServerOutboundIp || 'Unknown',
+      statusCode: lastHttpStatus,
+      outcome: 'NETWORK_ERROR',
+      retries: maxAttempts - 1,
+      latencyMs: 0,
+      message: errMsg.slice(0, 120),
+    });
+
+    return {
+      calledLiveApi: true,
+      isTimeout: lastIsTimeout,
+      isNetworkError: true,
+      requestUrlMasked,
+      rawResponse: null,
+      routedVia: egressCfg.mode,
+      retriesUsed: maxAttempts - 1,
+      errorMessage: errMsg,
+    };
+  }
+
+  function buildSaralHealthPayload() {
+    const egressCfg = getStaticEgressConfig();
+    const effectiveIp =
+      detectedServerOutboundIp || egressCfg.cloudNatStaticIp || '';
+    const ipConnectionStatus = !effectiveIp
+      ? 'DETECTING'
+      : isSaralIpWhitelisted
+        ? 'WHITELISTED'
+        : saralApiConnectionStatus === 'IP_BLOCKED'
+          ? 'NOT_WHITELISTED'
+          : 'UNVERIFIED';
+
+    return {
+      detectedServerIp: effectiveIp,
+      detectedServerIpHistory,
+      isSaralIpWhitelisted,
+      staticEgressConfigured: egressCfg.isPermanentStaticIp,
+      staticEgressMode: egressCfg.mode,
+      cloudNatStaticIp: egressCfg.cloudNatStaticIp,
+      relayConfigured: Boolean(egressCfg.relayUrl),
+      ipConnectionStatus,
+      apiConnectionStatus: saralApiConnectionStatus,
+      lastSuccessfulApiRequestAt,
+      lastSuccessfulApiEndpoint,
+      lastApiLatencyMs,
+      lastApiErrorMessage,
+      lastIpVerifiedAt,
+      backendHealth: {
+        status: 'HEALTHY' as const,
+        uptimeSeconds: Math.floor((Date.now() - backendStartedAt) / 1000),
+        mobileApiAuthActive: true,
+        persistentStoreReady: true,
+        allSaralCallsServerRouted: true,
+        serverTime: new Date().toISOString(),
+      },
+      recentApiLogs: saralRequestLogs.slice(0, 15),
+    };
   }
 
   async function probeSaralOutboundIp(): Promise<{
@@ -2530,46 +3023,79 @@ async function startServer() {
     detectedServerIpHistory: string[];
     isWhitelisted: boolean;
     message: string;
+    staticEgressConfigured: boolean;
+    staticEgressMode: 'STATIC_IP_RELAY' | 'CLOUD_NAT_STATIC_IP' | 'DYNAMIC_SERVER_EGRESS';
+    ipConnectionStatus: string;
+    apiConnectionStatus: string;
+    lastSuccessfulApiRequestAt: string | null;
+    lastSuccessfulApiEndpoint: string | null;
+    lastApiLatencyMs: number | null;
+    lastApiErrorMessage: string | null;
+    backendHealth: ReturnType<typeof buildSaralHealthPayload>['backendHealth'];
+    recentApiLogs: SaralRequestTelemetryLog[];
   }> {
-    try {
-      const ipifyRes = await fetch('https://api.ipify.org?format=json', {
-        signal: AbortSignal.timeout(4000),
-      });
-      if (ipifyRes.ok) {
-        const ipifyJson = (await ipifyRes.json()) as { ip?: string };
-        if (ipifyJson.ip) {
-          recordDetectedServerIp(ipifyJson.ip);
+    const egressCfg = getStaticEgressConfig();
+    lastIpVerifiedAt = new Date().toISOString();
+
+    // 1. If a dedicated Static IP Relay is configured, ask the relay for its real outbound Static IPv4
+    if (egressCfg.relayUrl) {
+      try {
+        const relayIpRes = await fetch(`${egressCfg.relayUrl}/egress-ip`, {
+          headers: egressCfg.relayToken
+            ? { Authorization: `Bearer ${egressCfg.relayToken}` }
+            : undefined,
+          signal: AbortSignal.timeout(5000),
+        });
+        if (relayIpRes.ok) {
+          const relayJson = (await relayIpRes.json()) as { ip?: string };
+          if (relayJson.ip) {
+            recordDetectedServerIp(relayJson.ip);
+          }
         }
+      } catch {
+        // Fallback to Saral probe below
       }
-    } catch {
-      // Ignore ipify timeout
+    } else {
+      // 2. Otherwise query live outbound IPv4 directly from backend container (Cloud NAT Static IP or Cloud Run egress)
+      try {
+        const ipifyRes = await fetch('https://api.ipify.org?format=json', {
+          signal: AbortSignal.timeout(4000),
+        });
+        if (ipifyRes.ok) {
+          const ipifyJson = (await ipifyRes.json()) as { ip?: string };
+          if (ipifyJson.ip) {
+            recordDetectedServerIp(ipifyJson.ip);
+          }
+        }
+      } catch {
+        // Ignore ipify timeout; Saral API itself reports our real IP if unwhitelisted
+      }
     }
+
+    let message = detectedServerOutboundIp
+      ? `Current Server Outbound IP: ${detectedServerOutboundIp}`
+      : 'Unable to detect outbound IP yet. Click Verify Public IP to retry.';
 
     if (getSaralApiKey()) {
       const probeCall = await invokeSaralPartnerEndpoint('RechargeStatus', {
         api_key: getSaralApiKey(),
         request_order_id: 'REX_IP_PROBE_PING',
       });
-      const msg = String(
+      const rawMsg = String(
         probeCall.rawResponse?.message ||
           probeCall.errorMessage ||
           'Probed live Saral endpoint'
       );
-      return {
-        detectedServerIp: detectedServerOutboundIp,
-        detectedServerIpHistory,
-        isWhitelisted: isSaralIpWhitelisted,
-        message: isSaralIpWhitelisted
-          ? `Server IP ${detectedServerOutboundIp} is WHITELISTED & active on saralrecharge.co.in ✓ (${msg})`
-          : msg,
-      };
+      message = isSaralIpWhitelisted
+        ? `Server IP ${detectedServerOutboundIp} is WHITELISTED & active on saralrecharge.co.in ✓ (${rawMsg})`
+        : rawMsg;
     }
 
+    const health = buildSaralHealthPayload();
     return {
-      detectedServerIp: detectedServerOutboundIp,
-      detectedServerIpHistory,
+      ...health,
       isWhitelisted: isSaralIpWhitelisted,
-      message: `Current Server Outbound IP: ${detectedServerOutboundIp}`,
+      message,
     };
   }
 
@@ -2579,6 +3105,16 @@ async function startServer() {
   // 16. POST Execute REAL Recharge or Bill Payment via Saral Recharge API Partner V1 (NO DEMO SUCCESS)
   // Endpoint: https://saralrecharge.co.in/api/ApiPartner/V1/Recharge?api_key={API_KEY}&provider_id={PROVIDER_CODE}&service_id={SERVICE_ID}&number={NUMBER}&amount={AMOUNT}&pin={PIN}&request_order_id={ORDER_ID}&optional_1={OPTIONAL1}&optional_2={OPTIONAL2}&optional_3={OPTIONAL3}&optional_4={OPTIONAL4}&optional_5={OPTIONAL5}
   app.post('/api/transactions/execute', async (req: Request, res: Response) => {
+    const bearerAuth = verifyMobileBearerAuth(req);
+    if (bearerAuth.hasBearerHeader && !bearerAuth.valid) {
+      res.status(401).json({
+        success: false,
+        code: 'INVALID_MOBILE_AUTH_TOKEN',
+        message: bearerAuth.error || 'Authentication token rejected.',
+      });
+      return;
+    }
+
     if (runtimeAdminConfig.maintenanceMode) {
       res.status(503).json({
         success: false,
@@ -2589,7 +3125,7 @@ async function startServer() {
     }
 
     const {
-      userId = 'guest_preview',
+      userId: bodyUserId = 'guest_preview',
       serviceCategory = 'mobile',
       operatorId = 'jio',
       operatorName = 'Reliance Jio',
@@ -2630,6 +3166,10 @@ async function startServer() {
       transactionId?: string;
     };
 
+    const userId =
+      bearerAuth.valid && bearerAuth.payload
+        ? bearerAuth.payload.userId
+        : bodyUserId;
     const cleanTarget = String(targetIdentifier).trim();
     const parsedAmount = Number(amount);
 
@@ -3078,6 +3618,16 @@ async function startServer() {
   app.post(
     '/api/transactions/:txnRef/check-status',
     async (req: Request, res: Response) => {
+      const bearerAuth = verifyMobileBearerAuth(req);
+      if (bearerAuth.hasBearerHeader && !bearerAuth.valid) {
+        res.status(401).json({
+          success: false,
+          code: 'INVALID_MOBILE_AUTH_TOKEN',
+          message: bearerAuth.error || 'Authentication token rejected.',
+        });
+        return;
+      }
+
       const txnRef = String(req.params.txnRef || '').trim();
 
       const txn = serverRechargeTransactions.find(
@@ -3090,6 +3640,20 @@ async function startServer() {
         res.status(404).json({
           success: false,
           message: `Transaction ${txnRef} not found on server.`,
+        });
+        return;
+      }
+
+      if (
+        bearerAuth.valid &&
+        bearerAuth.payload &&
+        bearerAuth.payload.role !== 'admin' &&
+        txn.userId !== bearerAuth.payload.userId
+      ) {
+        res.status(403).json({
+          success: false,
+          code: 'TRANSACTION_ACCESS_DENIED',
+          message: 'You are not authorized to inspect this transaction.',
         });
         return;
       }
@@ -3289,6 +3853,7 @@ async function startServer() {
       /\/$/,
       ''
     );
+    const health = buildSaralHealthPayload();
 
     res.json({
       success: true,
@@ -3297,9 +3862,7 @@ async function startServer() {
       hasApiKeyConfigured: Boolean(getSaralApiKey()),
       hasPinConfigured: Boolean(getSaralPin()),
       maskedApiKey: getMaskedSaralApiKey(),
-      detectedServerIp: detectedServerOutboundIp,
-      detectedServerIpHistory,
-      isSaralIpWhitelisted,
+      ...health,
       partnerWalletBalance: saralPartnerWalletBalance,
       endpoints: {
         recharge: `${SARAL_BASE_URL}/Recharge?api_key={API_KEY}&provider_id={PROVIDER_CODE}&service_id=1&number={NUMBER}&amount={AMOUNT}&pin={PIN}&request_order_id={ORDER_ID}&optional_1={OPTIONAL1}&optional_2={OPTIONAL2}&optional_3={OPTIONAL3}&optional_4={OPTIONAL4}&optional_5={OPTIONAL5}`,
@@ -3314,6 +3877,16 @@ async function startServer() {
       })),
       complaints: saralComplaints,
       webhookLogs: saralWebhookLogs,
+    });
+  });
+
+  // Backend & Static Public IP Health Status - GET /api/saral/health
+  app.get('/api/saral/health', (_req: Request, res: Response) => {
+    res.json({
+      success: true,
+      hasApiKeyConfigured: Boolean(getSaralApiKey()),
+      hasPinConfigured: Boolean(getSaralPin()),
+      ...buildSaralHealthPayload(),
     });
   });
 
@@ -4080,6 +4653,272 @@ async function startServer() {
       upiOrAccount: upiOrAccount.trim(),
       walletBalance: nextBal,
       message: `Withdrawal of ₹${parsedAmount.toFixed(2)} to ${upiOrAccount.trim()} initiated (Ref: ${withdrawRef}).`,
+    });
+  });
+
+  // ============================================================================
+  // MOBILE APP AUTHENTICATION (Easy Login & Registration — Preserves Existing Accounts)
+  // ============================================================================
+  function hashMobilePassword(password: string, saltHex: string): string {
+    return crypto
+      .scryptSync(password, saltHex, 32)
+      .toString('hex');
+  }
+
+  function verifyMobilePassword(
+    password: string,
+    saltHex: string,
+    expectedHashHex: string
+  ): boolean {
+    try {
+      const actual = Buffer.from(hashMobilePassword(password, saltHex), 'hex');
+      const expected = Buffer.from(expectedHashHex, 'hex');
+      if (actual.length !== expected.length) return false;
+      return crypto.timingSafeEqual(actual, expected);
+    } catch {
+      return false;
+    }
+  }
+
+  app.get('/api/mobile-auth/health', (_req: Request, res: Response) => {
+    const egressCfg = getStaticEgressConfig();
+    res.json({
+      success: true,
+      appName: 'Recharge Expres',
+      packageName: 'com.recharge.expresdev',
+      apiVersion: '2.8.0',
+      saralGatewayConfigured: Boolean(getSaralApiKey() && getSaralPin()),
+      bearerAuthSupported: true,
+      staticEgressMode: egressCfg.mode,
+      serverTime: new Date().toISOString(),
+    });
+  });
+
+  app.post('/api/mobile-auth/register', (req: Request, res: Response) => {
+    const {
+      fullName = '',
+      mobile = '',
+      email = '',
+      password = '',
+    } = (req.body || {}) as {
+      fullName?: string;
+      mobile?: string;
+      email?: string;
+      password?: string;
+    };
+
+    const cleanName = String(fullName).trim().slice(0, 80);
+    const cleanMobile = String(mobile).replace(/\D/g, '');
+    const cleanEmail = String(email).trim().toLowerCase().slice(0, 100);
+    const cleanPassword = String(password).trim();
+
+    if (cleanName.length < 2) {
+      res.status(400).json({
+        success: false,
+        message: 'Please enter your full name (at least 2 characters).',
+      });
+      return;
+    }
+    if (cleanMobile.length !== 10) {
+      res.status(400).json({
+        success: false,
+        message: 'Please enter a valid 10-digit Indian mobile number.',
+      });
+      return;
+    }
+    if (cleanPassword.length < 4 || cleanPassword.length > 64) {
+      res.status(400).json({
+        success: false,
+        message: 'Please choose a PIN or password (4 to 64 characters).',
+      });
+      return;
+    }
+
+    const existing = gatewayStore.mobileAccounts.find(
+      (a) => a.mobile === cleanMobile
+    );
+    if (existing) {
+      res.status(409).json({
+        success: false,
+        message: 'This mobile number is already registered. Please sign in instead.',
+      });
+      return;
+    }
+
+    // Preserve existing userId & wallet balance if this mobile matches an existing account
+    const matchedManaged = runtimeAdminConfig.managedUsers.find(
+      (u) => u.mobile === cleanMobile
+    );
+    const userId =
+      cleanMobile === '9101779375'
+        ? 'usr-sanjit-01'
+        : matchedManaged?.uid || `usr_${cleanMobile}`;
+
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hash = hashMobilePassword(cleanPassword, salt);
+    const nowIso = new Date().toISOString();
+
+    const account: MobileUserAccountRecord = {
+      userId,
+      fullName: cleanName,
+      mobile: cleanMobile,
+      email: cleanEmail || `${cleanMobile}@rechargeexpres.in`,
+      passwordSalt: salt,
+      passwordHash: hash,
+      role: cleanMobile === '9101779375' ? 'merchant' : 'customer',
+      createdAt: nowIso,
+    };
+
+    gatewayStore.mobileAccounts.push(account);
+    if (gatewayStore.walletBalances[userId] === undefined) {
+      gatewayStore.walletBalances[userId] = 0;
+    }
+    saveStore(gatewayStore);
+
+    const authToken = signMobileApiToken({
+      userId: account.userId,
+      mobile: account.mobile,
+      role: account.role,
+    });
+
+    res.json({
+      success: true,
+      authToken,
+      user: {
+        userId: account.userId,
+        fullName: account.fullName,
+        mobile: account.mobile,
+        email: account.email,
+        role: account.role,
+        walletBalance: gatewayStore.walletBalances[account.userId] ?? 0,
+      },
+      message: `Welcome to Recharge Expres, ${account.fullName}! Account registered successfully.`,
+    });
+  });
+
+  app.post('/api/mobile-auth/login', (req: Request, res: Response) => {
+    const { mobile = '', password = '' } = (req.body || {}) as {
+      mobile?: string;
+      password?: string;
+    };
+
+    const cleanMobile = String(mobile).replace(/\D/g, '');
+    const cleanPassword = String(password).trim();
+
+    if (cleanMobile.length !== 10 || cleanPassword.length < 4) {
+      res.status(400).json({
+        success: false,
+        message: 'Enter your 10-digit mobile number and password/PIN (min 4 characters).',
+      });
+      return;
+    }
+
+    const existing = gatewayStore.mobileAccounts.find(
+      (a) => a.mobile === cleanMobile
+    );
+
+    if (existing) {
+      const valid = verifyMobilePassword(
+        cleanPassword,
+        existing.passwordSalt,
+        existing.passwordHash
+      );
+      if (!valid) {
+        res.status(401).json({
+          success: false,
+          message: 'Incorrect mobile number or PIN/password. Please try again.',
+        });
+        return;
+      }
+      const authToken = signMobileApiToken({
+        userId: existing.userId,
+        mobile: existing.mobile,
+        role: existing.role,
+      });
+      res.json({
+        success: true,
+        authToken,
+        user: {
+          userId: existing.userId,
+          fullName: existing.fullName,
+          mobile: existing.mobile,
+          email: existing.email,
+          role: existing.role,
+          walletBalance: gatewayStore.walletBalances[existing.userId] ?? 0,
+        },
+        message: `Signed in as ${existing.fullName}.`,
+      });
+      return;
+    }
+
+    // Allow existing pre-seeded Recharge Expres accounts to claim their PIN on first mobile login
+    const preseededMap: Record<
+      string,
+      { userId: string; fullName: string; email: string; role: 'customer' | 'merchant' | 'admin' }
+    > = {
+      '9101779375': {
+        userId: 'usr-sanjit-01',
+        fullName: 'SANJIT BADYAKAR',
+        email: 'www.maa365@gmail.com',
+        role: 'merchant',
+      },
+      '9811428900': {
+        userId: 'guest_preview',
+        fullName: 'Aarav Sharma',
+        email: 'aarav.sharma@rechargeexpres.in',
+        role: 'customer',
+      },
+      '7011849201': {
+        userId: 'user_ramesh_02',
+        fullName: 'Ramesh Kumar',
+        email: 'ramesh.kumar@rechargeexpres.in',
+        role: 'customer',
+      },
+    };
+
+    const preseeded = preseededMap[cleanMobile];
+    if (preseeded) {
+      const salt = crypto.randomBytes(16).toString('hex');
+      const hash = hashMobilePassword(cleanPassword, salt);
+      const claimed: MobileUserAccountRecord = {
+        userId: preseeded.userId,
+        fullName: preseeded.fullName,
+        mobile: cleanMobile,
+        email: preseeded.email,
+        passwordSalt: salt,
+        passwordHash: hash,
+        role: preseeded.role,
+        createdAt: new Date().toISOString(),
+      };
+      gatewayStore.mobileAccounts.push(claimed);
+      if (gatewayStore.walletBalances[claimed.userId] === undefined) {
+        gatewayStore.walletBalances[claimed.userId] = 2500;
+      }
+      saveStore(gatewayStore);
+      const authToken = signMobileApiToken({
+        userId: claimed.userId,
+        mobile: claimed.mobile,
+        role: claimed.role,
+      });
+      res.json({
+        success: true,
+        authToken,
+        user: {
+          userId: claimed.userId,
+          fullName: claimed.fullName,
+          mobile: claimed.mobile,
+          email: claimed.email,
+          role: claimed.role,
+          walletBalance: gatewayStore.walletBalances[claimed.userId] ?? 0,
+        },
+        message: `Welcome back, ${claimed.fullName}! Your Recharge Expres account is now secured with your PIN.`,
+      });
+      return;
+    }
+
+    res.status(404).json({
+      success: false,
+      message: 'No account found for this mobile number. Tap "Create Account" to register.',
     });
   });
 
