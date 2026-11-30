@@ -228,6 +228,69 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    // Validation Blueprint: RechargeTransaction
+    function isValidRechargeTransaction(data) {
+      return data.keys().hasAll([
+          'transactionId', 'userId', 'mobileNumber', 'operatorName', 'serviceCategory',
+          'amount', 'commission', 'paymentMethod', 'apiTransactionId', 'operatorRefId',
+          'status', 'failureReason', 'refundStatus', 'refundTransactionId',
+          'rawApiResponse', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'transactionId', 'userId', 'mobileNumber', 'operatorName', 'serviceCategory',
+          'amount', 'commission', 'paymentMethod', 'apiTransactionId', 'operatorRefId',
+          'status', 'failureReason', 'refundStatus', 'refundTransactionId',
+          'rawApiResponse', 'createdAt', 'updatedAt'
+        ]) &&
+        data.transactionId is string && data.transactionId.size() >= 4 && data.transactionId.size() <= 64 && data.transactionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.mobileNumber is string && data.mobileNumber.size() >= 1 && data.mobileNumber.size() <= 60 &&
+        data.operatorName is string && data.operatorName.size() >= 1 && data.operatorName.size() <= 80 &&
+        data.serviceCategory is string && data.serviceCategory.size() >= 1 && data.serviceCategory.size() <= 32 &&
+        data.amount is number && data.amount > 0 && data.amount <= 500000 &&
+        data.commission is number && data.commission >= 0 && data.commission <= 50000 &&
+        data.paymentMethod is string && data.paymentMethod.size() <= 20 && (
+          data.paymentMethod == 'Wallet' || data.paymentMethod == 'PhonePe' ||
+          data.paymentMethod == 'Paytm' || data.paymentMethod == 'UPI'
+        ) &&
+        data.apiTransactionId is string && data.apiTransactionId.size() <= 80 &&
+        data.operatorRefId is string && data.operatorRefId.size() <= 80 &&
+        data.status is string && data.status.size() <= 20 && (
+          data.status == 'PENDING' || data.status == 'SUCCESS' || data.status == 'FAILED'
+        ) &&
+        data.failureReason is string && data.failureReason.size() <= 300 &&
+        data.refundStatus is string && data.refundStatus.size() <= 20 && (
+          data.refundStatus == 'none' || data.refundStatus == 'refunded' || data.refundStatus == 'not_applicable'
+        ) &&
+        data.refundTransactionId is string && data.refundTransactionId.size() <= 64 &&
+        data.rawApiResponse is string && data.rawApiResponse.size() <= 2500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: WalletLedgerRecord
+    function isValidWalletLedgerRecord(data) {
+      return data.keys().hasAll([
+          'entryId', 'userId', 'transactionId', 'entryType',
+          'amount', 'balanceAfter', 'remarks', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'entryId', 'userId', 'transactionId', 'entryType',
+          'amount', 'balanceAfter', 'remarks', 'createdAt'
+        ]) &&
+        data.entryId is string && data.entryId.size() >= 4 && data.entryId.size() <= 64 && data.entryId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.transactionId is string && data.transactionId.size() >= 4 && data.transactionId.size() <= 64 &&
+        data.entryType is string && data.entryType.size() <= 20 && (
+          data.entryType == 'DEBIT' || data.entryType == 'REFUND' ||
+          data.entryType == 'COMMISSION' || data.entryType == 'CREDIT'
+        ) &&
+        data.amount is number && data.amount > 0 && data.amount <= 500000 &&
+        data.balanceAfter is number && data.balanceAfter >= 0 && data.balanceAfter <= 10000000 &&
+        data.remarks is string && data.remarks.size() >= 1 && data.remarks.size() <= 240 &&
+        data.createdAt is timestamp;
+    }
+
     // Collection: /admins/{adminId}
     match /admins/{adminId} {
       allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
@@ -415,6 +478,48 @@ service cloud.firestore {
           )
         );
       allow delete: if false;
+    }
+
+    // Collection: /recharge_transactions/{transactionId}
+    match /recharge_transactions/{transactionId} {
+      allow get: if isSignedIn() && isValidId(transactionId) && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(transactionId) && isValidRechargeTransaction(incoming()) &&
+        incoming().transactionId == transactionId &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+      allow update: if isSignedIn() && isValidId(transactionId) && isValidRechargeTransaction(incoming()) &&
+        incoming().transactionId == existing().transactionId &&
+        incoming().userId == existing().userId &&
+        incoming().mobileNumber == existing().mobileNumber &&
+        incoming().amount == existing().amount &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (existing().userId == request.auth.uid &&
+            existing().status == 'PENDING' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'apiTransactionId', 'operatorRefId', 'status', 'failureReason',
+              'commission', 'refundStatus', 'refundTransactionId',
+              'rawApiResponse', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(transactionId);
+    }
+
+    // Collection: /wallet_ledger/{entryId}
+    match /wallet_ledger/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId) && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(entryId) && isValidWalletLedgerRecord(incoming()) &&
+        incoming().entryId == entryId &&
+        (incoming().userId == request.auth.uid || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(incoming().userId));
+      allow update, delete: if false;
     }
   }
 }

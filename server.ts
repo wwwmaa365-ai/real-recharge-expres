@@ -7,6 +7,16 @@ import crypto from 'node:crypto';
 import dotenv from 'dotenv';
 import { PaytmChecksum } from './src/server/paytmChecksum.ts';
 import {
+  PersistentRechargeTransaction,
+  PersistentWalletLedgerEntry,
+  parseSaralApiResponse,
+  debitWalletOnceForRecharge,
+  refundWalletOnceForRecharge,
+  creditCashbackOnceForRecharge,
+  computeAdminRechargeSummary,
+  sanitizeSaralResponse,
+} from './src/server/saralStatusEngine.ts';
+import {
   MOBILE_RECHARGE_PLANS,
   DTH_OPERATORS,
   UTILITY_BILLERS,
@@ -90,6 +100,11 @@ interface GatewayPersistentStore {
   creditedTxnIds: string[];
   creditedBankUtrs: string[];
   walletBalances: Record<string, number>;
+  rechargeTransactions: PersistentRechargeTransaction[];
+  walletLedger: PersistentWalletLedgerEntry[];
+  debitedTransactionIds: string[];
+  refundedTransactionIds: string[];
+  cashbackCreditedTransactionIds: string[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -171,6 +186,21 @@ function loadStore(): GatewayPersistentStore {
       const parsed = JSON.parse(raw) as GatewayPersistentStore;
       parsed.environment = targetEnv;
       parsed.websiteName = targetWebsite;
+      if (!Array.isArray(parsed.rechargeTransactions)) {
+        parsed.rechargeTransactions = [];
+      }
+      if (!Array.isArray(parsed.walletLedger)) {
+        parsed.walletLedger = [];
+      }
+      if (!Array.isArray(parsed.debitedTransactionIds)) {
+        parsed.debitedTransactionIds = [];
+      }
+      if (!Array.isArray(parsed.refundedTransactionIds)) {
+        parsed.refundedTransactionIds = [];
+      }
+      if (!Array.isArray(parsed.cashbackCreditedTransactionIds)) {
+        parsed.cashbackCreditedTransactionIds = [];
+      }
       saveStore(parsed);
       return parsed;
     }
@@ -248,6 +278,11 @@ function loadStore(): GatewayPersistentStore {
       guest_preview: 2450,
       main_business_wallet: 185000,
     },
+    rechargeTransactions: [],
+    walletLedger: [],
+    debitedTransactionIds: [],
+    refundedTransactionIds: [],
+    cashbackCreditedTransactionIds: [],
   };
   saveStore(initial);
   return initial;
@@ -1507,37 +1542,204 @@ async function startServer() {
 
   const SARAL_PROVIDER_MAP: Record<
     string,
-    { providerId: string; serviceId: string; label: string; category: string }
+    {
+      id: number;
+      providerId: string;
+      serviceId: string;
+      label: string;
+      category: string;
+    }
   > = {
-    jio: { providerId: '1', serviceId: '1', label: 'Reliance Jio Prepaid', category: 'Mobile' },
-    airtel: { providerId: '2', serviceId: '1', label: 'Airtel Prepaid', category: 'Mobile' },
-    vi: { providerId: '3', serviceId: '1', label: 'Vi (Vodafone Idea)', category: 'Mobile' },
-    bsnl: { providerId: '4', serviceId: '1', label: 'BSNL Prepaid TopUp/STV', category: 'Mobile' },
-    tataplay: { providerId: '11', serviceId: '1', label: 'Tata Play DTH', category: 'DTH' },
-    airteldth: { providerId: '12', serviceId: '1', label: 'Airtel Digital TV', category: 'DTH' },
-    dishtv: { providerId: '13', serviceId: '1', label: 'Dish TV', category: 'DTH' },
-    sundirect: { providerId: '14', serviceId: '1', label: 'Sun Direct DTH', category: 'DTH' },
-    d2h: { providerId: '15', serviceId: '1', label: 'd2h (Videocon)', category: 'DTH' },
-    electricity: { providerId: '21', serviceId: '1', label: 'BBPS Electricity Bill', category: 'Bill Payment' },
-    broadband: { providerId: '22', serviceId: '1', label: 'BBPS Broadband Bill', category: 'Bill Payment' },
-    landline: { providerId: '23', serviceId: '1', label: 'BBPS Landline Postpaid', category: 'Bill Payment' },
-    water: { providerId: '24', serviceId: '1', label: 'BBPS Water Supply Bill', category: 'Bill Payment' },
-    gas: { providerId: '25', serviceId: '1', label: 'BBPS Piped/LPG Gas', category: 'Bill Payment' },
-    fastag: { providerId: '26', serviceId: '1', label: 'NETC FASTag Recharge', category: 'Bill Payment' },
-    credit_card: { providerId: '27', serviceId: '1', label: 'Credit Card Bill Payment', category: 'Bill Payment' },
-    loan_emi: { providerId: '28', serviceId: '1', label: 'Loan EMI Repayment', category: 'Bill Payment' },
-    insurance: { providerId: '29', serviceId: '1', label: 'Insurance Premium', category: 'Bill Payment' },
+    bsnl_special: {
+      id: 1,
+      providerId: '6',
+      serviceId: '1',
+      label: 'Bsnl - Special Recharge',
+      category: 'Mobile',
+    },
+    airtel: {
+      id: 2,
+      providerId: '35',
+      serviceId: '1',
+      label: 'Airtel',
+      category: 'Mobile',
+    },
+    vi: {
+      id: 3,
+      providerId: '10',
+      serviceId: '1',
+      label: 'VI',
+      category: 'Mobile',
+    },
+    jio: {
+      id: 4,
+      providerId: '8',
+      serviceId: '1',
+      label: 'Reliance Jio',
+      category: 'Mobile',
+    },
+    bsnl: {
+      id: 5,
+      providerId: '7',
+      serviceId: '1',
+      label: 'Bsnl - Top Up',
+      category: 'Mobile',
+    },
+    airteldth: {
+      id: 6,
+      providerId: '11',
+      serviceId: '1',
+      label: 'Airtel Digital Tv',
+      category: 'Dth',
+    },
+    dishtv: {
+      id: 7,
+      providerId: '12',
+      serviceId: '1',
+      label: 'Dish Tv',
+      category: 'Dth',
+    },
+    sundirect: {
+      id: 8,
+      providerId: '13',
+      serviceId: '1',
+      label: 'Sun Direct',
+      category: 'Dth',
+    },
+    tataplay: {
+      id: 9,
+      providerId: '14',
+      serviceId: '1',
+      label: 'Tata Sky',
+      category: 'Dth',
+    },
+    d2h: {
+      id: 10,
+      providerId: '15',
+      serviceId: '1',
+      label: 'Videocon D2h',
+      category: 'Dth',
+    },
+    electricity: {
+      id: 11,
+      providerId: '21',
+      serviceId: '1',
+      label: 'BBPS Electricity Bill',
+      category: 'Bill Payment',
+    },
+    broadband: {
+      id: 12,
+      providerId: '22',
+      serviceId: '1',
+      label: 'BBPS Broadband Bill',
+      category: 'Bill Payment',
+    },
+    landline: {
+      id: 13,
+      providerId: '23',
+      serviceId: '1',
+      label: 'BBPS Landline Postpaid',
+      category: 'Bill Payment',
+    },
+    water: {
+      id: 14,
+      providerId: '24',
+      serviceId: '1',
+      label: 'BBPS Water Supply Bill',
+      category: 'Bill Payment',
+    },
+    gas: {
+      id: 15,
+      providerId: '25',
+      serviceId: '1',
+      label: 'BBPS Piped/LPG Gas',
+      category: 'Bill Payment',
+    },
+    fastag: {
+      id: 16,
+      providerId: '26',
+      serviceId: '1',
+      label: 'NETC FASTag Recharge',
+      category: 'Bill Payment',
+    },
+    credit_card: {
+      id: 17,
+      providerId: '27',
+      serviceId: '1',
+      label: 'Credit Card Bill Payment',
+      category: 'Bill Payment',
+    },
+    loan_emi: {
+      id: 18,
+      providerId: '28',
+      serviceId: '1',
+      label: 'Loan EMI Repayment',
+      category: 'Bill Payment',
+    },
+    insurance: {
+      id: 19,
+      providerId: '29',
+      serviceId: '1',
+      label: 'Insurance Premium',
+      category: 'Bill Payment',
+    },
   };
 
-  function resolveSaralProviderCode(operatorId: string, serviceCategory: string, customProviderId?: string): {
+  function resolveSaralProviderCode(
+    operatorId: string,
+    serviceCategory: string,
+    customProviderId?: string,
+    planDescription?: string
+  ): {
     providerId: string;
     serviceId: string;
   } {
     if (customProviderId && customProviderId.trim()) {
       return { providerId: customProviderId.trim(), serviceId: '1' };
     }
-    const lowerOp = (operatorId || '').toLowerCase();
-    const lowerCat = (serviceCategory || '').toLowerCase();
+    const lowerOp = (operatorId || '').toLowerCase().trim();
+    const lowerCat = (serviceCategory || '').toLowerCase().trim();
+    const aliasProviderMap: Record<string, string> = {
+      bsnl_special: '6',
+      'bsnl-special': '6',
+      bsnl_topup: '7',
+      'bsnl-topup': '7',
+      reliance_jio: '8',
+      jio: '8',
+      vi: '10',
+      vodafone: '10',
+      idea: '10',
+      airtel: '35',
+      airtel_dth: '11',
+      airteldth: '11',
+      dish_tv: '12',
+      dishtv: '12',
+      sun_direct: '13',
+      sundirect: '13',
+      tata_sky: '14',
+      tatasky: '14',
+      tata_play: '14',
+      tataplay: '14',
+      videocon_d2h: '15',
+      videocond2h: '15',
+      d2h: '15',
+    };
+    if (lowerOp === 'bsnl') {
+      const desc = (planDescription || '').toLowerCase();
+      const isSpecialStv =
+        desc.includes('special') ||
+        desc.includes('stv') ||
+        desc.includes('unlimited') ||
+        desc.includes('gb/day') ||
+        desc.includes('validity');
+      return {
+        providerId: isSpecialStv ? '6' : '7',
+        serviceId: '1',
+      };
+    }
+    if (aliasProviderMap[lowerOp]) {
+      return { providerId: aliasProviderMap[lowerOp], serviceId: '1' };
+    }
     if (SARAL_PROVIDER_MAP[lowerOp]) {
       return {
         providerId: SARAL_PROVIDER_MAP[lowerOp].providerId,
@@ -1550,13 +1752,31 @@ async function startServer() {
         serviceId: SARAL_PROVIDER_MAP[lowerCat].serviceId,
       };
     }
-    return { providerId: '1', serviceId: '1' };
+    return { providerId: '8', serviceId: '1' };
   }
 
   let saralPartnerWalletBalance = 0.0;
-  let detectedServerOutboundIp = '34.34.244.50';
+  let detectedServerOutboundIp = '34.34.244.131';
+  const detectedServerIpHistory: string[] = ['34.34.244.131', '34.34.244.50'];
+  let isSaralIpWhitelisted = false;
+  let saralPortalSessionCookie = '';
+  let saralPortalCsrfToken = '';
   const saralComplaints: SaralComplaintRecord[] = [];
   const saralWebhookLogs: SaralWebhookCallbackLog[] = [];
+
+  function recordDetectedServerIp(ip: string): void {
+    const cleanIp = ip.trim();
+    if (!cleanIp) return;
+    detectedServerOutboundIp = cleanIp;
+    const existingIdx = detectedServerIpHistory.indexOf(cleanIp);
+    if (existingIdx !== -1) {
+      detectedServerIpHistory.splice(existingIdx, 1);
+    }
+    detectedServerIpHistory.unshift(cleanIp);
+    if (detectedServerIpHistory.length > 6) {
+      detectedServerIpHistory.length = 6;
+    }
+  }
 
   const runtimeAdminConfig = {
     ownerName: 'SANJIT BADYAKAR',
@@ -1681,13 +1901,22 @@ async function startServer() {
     saveStore(gatewayStore);
   }
 
-  const serverRechargeTransactions: ServerRechargeTransaction[] = [];
+  // Backed directly by persistent disk store (.data/paytm_gateway_store.json)
+  // so every recharge transaction survives restarts and user logout/login.
+  const serverRechargeTransactions = gatewayStore.rechargeTransactions;
 
   // Track recent recharge requests for duplicate blocking (key: userId|targetIdentifier|amount -> timestampMs)
   const recentRechargeGuardMap = new Map<string, { timestampMs: number; txnRef: string }>();
+  const clientRequestIdMap = new Map<string, string>();
 
   // 10. GET & POST System Configuration (Admin Panel & App Settings)
-  app.get('/api/system/config', (_req: Request, res: Response) => {
+  app.get('/api/system/config', (req: Request, res: Response) => {
+    const adminEmail = String(
+      req.headers['x-admin-email'] || req.query.adminEmail || ''
+    )
+      .trim()
+      .toLowerCase();
+    const isAuthorizedAdmin = adminEmail === 'www.maa365@gmail.com';
     const usersWithBalances = runtimeAdminConfig.managedUsers.map((u) => ({
       ...u,
       walletBalance: gatewayStore.walletBalances[u.uid] ?? 0,
@@ -1696,12 +1925,110 @@ async function startServer() {
       success: true,
       config: {
         ...runtimeAdminConfig,
-        managedUsers: usersWithBalances,
+        managedUsers: isAuthorizedAdmin ? usersWithBalances : [],
       },
-      serverTransactions: serverRechargeTransactions,
-      saralPartnerWalletBalance,
-      saralComplaints,
-      saralWebhookLogs,
+      // Strictly scope cross-user transactions & ledger to authorized admin;
+      // regular clients load their own records via GET /api/transactions?userId=...
+      serverTransactions: isAuthorizedAdmin ? serverRechargeTransactions : [],
+      walletLedger: isAuthorizedAdmin
+        ? gatewayStore.walletLedger.slice(0, 100)
+        : [],
+      adminRechargeSummary: isAuthorizedAdmin
+        ? computeAdminRechargeSummary(serverRechargeTransactions)
+        : null,
+      saralPartnerWalletBalance: isAuthorizedAdmin
+        ? saralPartnerWalletBalance
+        : 0,
+      saralComplaints: isAuthorizedAdmin ? saralComplaints : [],
+      saralWebhookLogs: isAuthorizedAdmin ? saralWebhookLogs : [],
+    });
+  });
+
+  // 10b. GET Filtered Transaction History (User-scoped or Authorized Admin)
+  app.get('/api/transactions', (req: Request, res: Response) => {
+    const userId = String(req.query.userId || '').trim();
+    const adminEmail = String(
+      req.headers['x-admin-email'] || req.query.adminEmail || ''
+    )
+      .trim()
+      .toLowerCase();
+    const isAuthorizedAdmin = adminEmail === 'www.maa365@gmail.com';
+    const statusFilter = String(req.query.status || 'ALL')
+      .trim()
+      .toUpperCase();
+    const search = String(req.query.search || '')
+      .trim()
+      .toLowerCase();
+    const dateFilter = String(req.query.date || '').trim(); // YYYY-MM-DD
+
+    let list = [...serverRechargeTransactions];
+    if (!isAuthorizedAdmin) {
+      if (userId) {
+        list = list.filter((t) => t.userId === userId);
+      } else {
+        list = [];
+      }
+    }
+
+    if (statusFilter && statusFilter !== 'ALL') {
+      list = list.filter(
+        (t) =>
+          (t.canonicalStatus || t.status.toUpperCase()) === statusFilter ||
+          (statusFilter === 'FAILED' && t.status === 'refunded')
+      );
+    }
+
+    if (search) {
+      list = list.filter(
+        (t) =>
+          t.transactionId.toLowerCase().includes(search) ||
+          t.txnRef.toLowerCase().includes(search) ||
+          t.mobileNumber.toLowerCase().includes(search) ||
+          t.operatorName.toLowerCase().includes(search) ||
+          (t.apiTransactionId || '').toLowerCase().includes(search)
+      );
+    }
+
+    if (dateFilter && /^\d{4}-\d{2}-\d{2}$/.test(dateFilter)) {
+      list = list.filter((t) => (t.createdAt || '').startsWith(dateFilter));
+    }
+
+    const ledger = isAuthorizedAdmin
+      ? gatewayStore.walletLedger.slice(0, 150)
+      : gatewayStore.walletLedger
+          .filter((e) => e.userId === userId)
+          .slice(0, 100);
+
+    res.json({
+      success: true,
+      transactions: list,
+      walletLedger: ledger,
+      walletBalance: userId ? gatewayStore.walletBalances[userId] ?? 2500 : undefined,
+      summary: computeAdminRechargeSummary(list),
+    });
+  });
+
+  // 10c. GET Admin Recharge Analytics Summary (Authorized Admin Only)
+  app.get('/api/admin/recharge-summary', (req: Request, res: Response) => {
+    const adminEmail = String(
+      req.headers['x-admin-email'] || req.query.adminEmail || ''
+    )
+      .trim()
+      .toLowerCase();
+    if (adminEmail !== 'www.maa365@gmail.com') {
+      res.status(403).json({
+        success: false,
+        code: 'ADMIN_ACCESS_REQUIRED',
+        message: 'Authorized admin credentials required to access recharge summary metrics.',
+      });
+      return;
+    }
+
+    res.json({
+      success: true,
+      summary: computeAdminRechargeSummary(serverRechargeTransactions),
+      transactions: serverRechargeTransactions,
+      walletLedger: gatewayStore.walletLedger.slice(0, 150),
     });
   });
 
@@ -2076,6 +2403,8 @@ async function startServer() {
     queryParams: Record<string, string>
   ): Promise<{
     calledLiveApi: boolean;
+    isTimeout?: boolean;
+    isNetworkError?: boolean;
     requestUrlMasked: string;
     rawResponse: Record<string, unknown> | null;
     errorMessage?: string;
@@ -2139,9 +2468,10 @@ async function startServer() {
       } catch {
         return {
           calledLiveApi: true,
+          isNetworkError: true,
           requestUrlMasked,
           rawResponse: null,
-          errorMessage: `Invalid JSON response from saralrecharge.co.in (HTTP ${response.status}): ${textBody.slice(0, 140)}`,
+          errorMessage: `Non-JSON response from saralrecharge.co.in (HTTP ${response.status}): ${textBody.slice(0, 140)}`,
         };
       }
 
@@ -2152,9 +2482,23 @@ async function startServer() {
       const rawMsg = String(json.message || '');
       const ipMatch = rawMsg.match(/your ip is\s+([0-9a-fA-F.:]+)/i);
       if (ipMatch && ipMatch[1]) {
-        detectedServerOutboundIp = ipMatch[1];
+        recordDetectedServerIp(ipMatch[1]);
+        isSaralIpWhitelisted = false;
         json.detectedServerIp = detectedServerOutboundIp;
+        json.detectedServerIpHistory = detectedServerIpHistory;
+        json.isSaralIpWhitelisted = false;
         json.message = `Saral API Key Verified ✓ — Please whitelist Server IP ${detectedServerOutboundIp} in your Saral Recharge Partner Portal (saralrecharge.co.in → API Settings / IP Whitelist). [${rawMsg}]`;
+      } else if (
+        response.ok &&
+        !rawMsg.toLowerCase().includes('invaild ip') &&
+        !rawMsg.toLowerCase().includes('invalid ip') &&
+        !rawMsg.toLowerCase().includes('invaild api key') &&
+        !rawMsg.toLowerCase().includes('invalid api key') &&
+        !rawMsg.toLowerCase().includes('could not be found')
+      ) {
+        isSaralIpWhitelisted = true;
+        json.detectedServerIp = detectedServerOutboundIp;
+        json.isSaralIpWhitelisted = true;
       }
 
       return {
@@ -2163,17 +2507,74 @@ async function startServer() {
         rawResponse: json,
       };
     } catch (err) {
+      const isTimeout =
+        err instanceof Error &&
+        (err.name === 'AbortError' || err.name === 'TimeoutError');
       return {
         calledLiveApi: true,
+        isTimeout,
+        isNetworkError: true,
         requestUrlMasked,
         rawResponse: null,
-        errorMessage:
-          err instanceof Error
-            ? err.message
+        errorMessage: isTimeout
+          ? 'Saral Recharge API request timed out after 15s. Marked PENDING for automatic status verification.'
+          : err instanceof Error
+            ? `Network error contacting saralrecharge.co.in: ${err.message}`
             : 'Unable to reach saralrecharge.co.in live endpoint',
       };
     }
   }
+
+  async function probeSaralOutboundIp(): Promise<{
+    detectedServerIp: string;
+    detectedServerIpHistory: string[];
+    isWhitelisted: boolean;
+    message: string;
+  }> {
+    try {
+      const ipifyRes = await fetch('https://api.ipify.org?format=json', {
+        signal: AbortSignal.timeout(4000),
+      });
+      if (ipifyRes.ok) {
+        const ipifyJson = (await ipifyRes.json()) as { ip?: string };
+        if (ipifyJson.ip) {
+          recordDetectedServerIp(ipifyJson.ip);
+        }
+      }
+    } catch {
+      // Ignore ipify timeout
+    }
+
+    if (getSaralApiKey()) {
+      const probeCall = await invokeSaralPartnerEndpoint('RechargeStatus', {
+        api_key: getSaralApiKey(),
+        request_order_id: 'REX_IP_PROBE_PING',
+      });
+      const msg = String(
+        probeCall.rawResponse?.message ||
+          probeCall.errorMessage ||
+          'Probed live Saral endpoint'
+      );
+      return {
+        detectedServerIp: detectedServerOutboundIp,
+        detectedServerIpHistory,
+        isWhitelisted: isSaralIpWhitelisted,
+        message: isSaralIpWhitelisted
+          ? `Server IP ${detectedServerOutboundIp} is WHITELISTED & active on saralrecharge.co.in ✓ (${msg})`
+          : msg,
+      };
+    }
+
+    return {
+      detectedServerIp: detectedServerOutboundIp,
+      detectedServerIpHistory,
+      isWhitelisted: isSaralIpWhitelisted,
+      message: `Current Server Outbound IP: ${detectedServerOutboundIp}`,
+    };
+  }
+
+  // Automatically probe current outbound server IP on startup
+  void probeSaralOutboundIp();
 
   // 16. POST Execute REAL Recharge or Bill Payment via Saral Recharge API Partner V1 (NO DEMO SUCCESS)
   // Endpoint: https://saralrecharge.co.in/api/ApiPartner/V1/Recharge?api_key={API_KEY}&provider_id={PROVIDER_CODE}&service_id={SERVICE_ID}&number={NUMBER}&amount={AMOUNT}&pin={PIN}&request_order_id={ORDER_ID}&optional_1={OPTIONAL1}&optional_2={OPTIONAL2}&optional_3={OPTIONAL3}&optional_4={OPTIONAL4}&optional_5={OPTIONAL5}
@@ -2204,6 +2605,9 @@ async function startServer() {
       optional_3 = '',
       optional_4 = '',
       optional_5 = '',
+      paymentMethod = 'Wallet',
+      clientRequestId = '',
+      transactionId: requestedTxnId = '',
     } = req.body as {
       userId?: string;
       serviceCategory?: string;
@@ -2221,6 +2625,9 @@ async function startServer() {
       optional_3?: string;
       optional_4?: string;
       optional_5?: string;
+      paymentMethod?: 'Wallet' | 'PhonePe' | 'Paytm' | 'UPI';
+      clientRequestId?: string;
+      transactionId?: string;
     };
 
     const cleanTarget = String(targetIdentifier).trim();
@@ -2271,18 +2678,38 @@ async function startServer() {
       return;
     }
 
+    // 0. Idempotency check on clientRequestId (prevents double-click / network retry double charge)
+    const cleanClientReqId = String(clientRequestId || '').trim();
+    if (cleanClientReqId && clientRequestIdMap.has(cleanClientReqId)) {
+      const existingTxnId = clientRequestIdMap.get(cleanClientReqId)!;
+      const existingRecord = serverRechargeTransactions.find(
+        (t) => t.transactionId === existingTxnId
+      );
+      res.status(409).json({
+        success: false,
+        code: 'DUPLICATE_RECHARGE_BLOCKED',
+        previousTxnRef: existingTxnId,
+        transaction: existingRecord || null,
+        walletBalance: gatewayStore.walletBalances[userId] ?? 2500,
+        message: `Duplicate request blocked (Ref: ${existingTxnId}). Your original transaction is safely recorded.`,
+      });
+      return;
+    }
+
     // 1. Check if there is an unresolved PENDING transaction for this number
     const existingPending = serverRechargeTransactions.find(
       (t) =>
         t.targetIdentifier === cleanTarget &&
-        t.status === 'pending'
+        t.canonicalStatus === 'PENDING'
     );
     if (existingPending) {
       res.status(409).json({
         success: false,
         code: 'PENDING_TXN_CHECK_REQUIRED',
         pendingTxnRef: existingPending.txnRef,
-        message: `A transaction (${existingPending.txnRef}) for ${cleanTarget} is currently PENDING. Please check pending transaction status via Saral RechargeStatus before retrying.`,
+        transaction: existingPending,
+        walletBalance: gatewayStore.walletBalances[userId] ?? 2500,
+        message: `A transaction (${existingPending.txnRef}) for ${cleanTarget} is currently PENDING. Please verify status via Saral RechargeStatus before retrying.`,
       });
       return;
     }
@@ -2299,36 +2726,112 @@ async function startServer() {
         success: false,
         code: 'DUPLICATE_RECHARGE_BLOCKED',
         previousTxnRef: recentEntry.txnRef,
+        walletBalance: gatewayStore.walletBalances[userId] ?? 2500,
         message: `Duplicate Recharge Blocked: ₹${parsedAmount} for ${cleanTarget} was already processed (Ref: ${recentEntry.txnRef}). Please wait ${secondsLeft}s before repeating the exact same recharge.`,
       });
       return;
     }
 
-    // 3. Verify customer wallet balance on backend
-    const currentWalletBalance = gatewayStore.walletBalances[userId] ?? 2500;
-    if (currentWalletBalance < parsedAmount) {
-      res.status(400).json({
-        success: false,
-        code: 'INSUFFICIENT_WALLET_BALANCE',
-        message: `Insufficient Wallet Balance (Available: ₹${currentWalletBalance.toFixed(2)}, Required: ₹${parsedAmount.toFixed(2)}). Please Add Money first.`,
-      });
-      return;
-    }
-
-    // 4. Resolve Saral Recharge provider_id and service_id (pass 1)
+    // 3. Resolve Saral Recharge provider_id and service_id
     const resolvedSaral = resolveSaralProviderCode(
       operatorId,
       serviceCategory,
-      provider_id
+      provider_id,
+      planDescription
     );
     const finalProviderId = resolvedSaral.providerId;
     const finalServiceId = String(service_id || resolvedSaral.serviceId || '1');
 
-    // Generate unique request_order_id
-    const txnRef = `REX${Date.now().toString().slice(-9)}${Math.floor(10 + Math.random() * 89)}`;
-    const nowIso = new Date().toISOString();
+    // Generate unique transactionId (or use validated client-supplied unique ID for Firestore sync)
+    const sanitizedRequestedId = String(requestedTxnId || '').trim();
+    const txnRef =
+      sanitizedRequestedId &&
+      /^[a-zA-Z0-9_-]{6,64}$/.test(sanitizedRequestedId) &&
+      !serverRechargeTransactions.some(
+        (t) => t.transactionId === sanitizedRequestedId
+      )
+        ? sanitizedRequestedId
+        : `REX${Date.now().toString().slice(-9)}${Math.floor(10 + Math.random() * 89)}`;
+    const initiatedIso = new Date().toISOString();
 
-    // Build Saral Recharge V1 query parameters
+    // 4. Atomic single-debit BEFORE calling Saral Recharge API
+    const debitResult = debitWalletOnceForRecharge(gatewayStore, {
+      userId,
+      transactionId: txnRef,
+      amount: parsedAmount,
+      operatorName,
+      mobileNumber: cleanTarget,
+      nowIso: initiatedIso,
+    });
+
+    if (debitResult.insufficientBalance) {
+      res.status(400).json({
+        success: false,
+        code: 'INSUFFICIENT_WALLET_BALANCE',
+        walletBalance: debitResult.balanceBefore,
+        message: `Insufficient Wallet Balance (Available: ₹${debitResult.balanceBefore.toFixed(2)}, Required: ₹${parsedAmount.toFixed(2)}). Please Add Money first.`,
+      });
+      return;
+    }
+
+    // 5. SAVE TRANSACTION RECORD BEFORE SENDING REQUEST TO SARAL API
+    const txnRecord: PersistentRechargeTransaction = {
+      transactionId: txnRef,
+      txnRef,
+      userId,
+      mobileNumber: cleanTarget,
+      targetIdentifier: cleanTarget,
+      operatorId,
+      operatorName,
+      serviceCategory,
+      circle,
+      planDescription:
+        planDescription || `${operatorName} Recharge ₹${parsedAmount}`,
+      amount: parsedAmount,
+      commission: 0,
+      saralCommission: 0,
+      cashbackAmount: 0,
+      paymentMethod:
+        paymentMethod === 'PhonePe' ||
+        paymentMethod === 'Paytm' ||
+        paymentMethod === 'UPI'
+          ? paymentMethod
+          : 'Wallet',
+      apiTransactionId: '',
+      saralCompanyOrderId: '',
+      operatorRefId: '',
+      saralProviderId: finalProviderId,
+      saralServiceId: finalServiceId,
+      status: 'pending',
+      canonicalStatus: 'PENDING',
+      failureReason: 'Request dispatched to Saral Recharge API — awaiting confirmation.',
+      saralMessage: 'Initiated',
+      saralRemark: 'Saved before Saral API call',
+      saralResponseType: 'success',
+      refundStatus: 'none',
+      refundTransactionId: '',
+      rawApiResponse: null,
+      statusHistory: [
+        {
+          status: 'PENDING',
+          source: 'INITIATED',
+          reason: `Transaction created and ₹${parsedAmount.toFixed(2)} debited prior to Saral API dispatch.`,
+          timestamp: initiatedIso,
+        },
+      ],
+      apiRouteUsed: 'PRIMARY_RECHARGE_API',
+      apiMode: 'LIVE_API',
+      createdAt: initiatedIso,
+      updatedAt: initiatedIso,
+    };
+
+    serverRechargeTransactions.unshift(txnRecord);
+    if (cleanClientReqId) {
+      clientRequestIdMap.set(cleanClientReqId, txnRef);
+    }
+    saveStore(gatewayStore);
+
+    // 6. Dispatch LIVE Saral Recharge API V1 request (server-side secrets only)
     const saralQueryParams: Record<string, string> = {
       api_key: getSaralApiKey(),
       provider_id: finalProviderId,
@@ -2349,105 +2852,137 @@ async function startServer() {
       saralQueryParams
     );
 
-    // STRICT REAL RECHARGE ENFORCEMENT: Never simulate or fake a demo recharge success!
-    if (!saralCall.calledLiveApi || !saralCall.rawResponse) {
-      const errReason =
-        saralCall.errorMessage ||
-        'Live Saral Recharge API response was not received. Demo recharge is disabled.';
-      res.status(400).json({
-        success: false,
-        code: 'LIVE_SARAL_API_REQUIRED',
-        message: `Real Recharge Failed: ${errReason} (₹0.00 deducted from wallet).`,
-        walletBalance: currentWalletBalance,
-        saralRequestUrl: saralCall.requestUrlMasked,
+    const parsed = parseSaralApiResponse(saralCall.rawResponse, {
+      calledLiveApi: saralCall.calledLiveApi,
+      isTimeout: saralCall.isTimeout,
+      isNetworkError: saralCall.isNetworkError,
+      errorMessage: saralCall.errorMessage,
+    });
+
+    const updatedIso = new Date().toISOString();
+    txnRecord.apiTransactionId = parsed.apiTransactionId;
+    txnRecord.saralCompanyOrderId = parsed.apiTransactionId;
+    txnRecord.operatorRefId = parsed.operatorRefId;
+    txnRecord.saralMessage = parsed.message;
+    txnRecord.saralRemark = parsed.remark;
+    txnRecord.saralResponseType = parsed.saralResponseType;
+    txnRecord.failureReason = parsed.failureReason;
+    txnRecord.rawApiResponse = parsed.sanitizedRaw;
+    txnRecord.updatedAt = updatedIso;
+
+    // CASE A: CONFIRMED FAILED -> Automatic Single Idempotent Refund
+    if (parsed.canonicalStatus === 'FAILED') {
+      txnRecord.status = 'failed';
+      txnRecord.canonicalStatus = 'FAILED';
+
+      const refundRes = refundWalletOnceForRecharge(
+        gatewayStore,
+        txnRecord,
+        parsed.failureReason,
+        updatedIso
+      );
+
+      txnRecord.statusHistory.push({
+        status: 'FAILED',
+        source: 'SARAL_RECHARGE',
+        reason: `${parsed.failureReason}${refundRes.refunded ? ` (Auto-refunded ₹${refundRes.refundDelta.toFixed(2)} · Ref: ${refundRes.refundTransactionId})` : ''}`,
+        timestamp: updatedIso,
       });
-      return;
-    }
+      saveStore(gatewayStore);
 
-    const raw = saralCall.rawResponse;
-    const rawStatus = String(raw.status || '').trim().toLowerCase();
-    const rawType = String(raw.type || '').trim().toLowerCase();
-
-    // Only accept explicit "success" or "pending" from live Saral Recharge API response
-    let resolvedStatus: 'success' | 'pending' | 'failed' = 'failed';
-    let saralResponseType: 'success' | 'error' = 'error';
-
-    if (rawStatus === 'success' && rawType !== 'error') {
-      resolvedStatus = 'success';
-      saralResponseType = 'success';
-    } else if (rawStatus === 'pending' && rawType !== 'error') {
-      resolvedStatus = 'pending';
-      saralResponseType = 'success';
-    } else {
-      resolvedStatus = 'failed';
-      saralResponseType = 'error';
-    }
-
-    const saralCompanyOrderId = String(raw.order_id || '').trim();
-    const liveOperatorId = String(raw.operator_id || '').trim();
-    const parsedComm = Number(raw.commission);
-    const saralCommission = Number.isFinite(parsedComm) ? parsedComm : 0;
-    const saralMessage = String(
-      raw.message ||
-        (resolvedStatus === 'failed'
-          ? 'Recharge Failed at Saral Switch'
-          : 'Live Response Received')
-    );
-    const saralRemark = String(raw.remark || saralMessage);
-
-    // If Saral V1 returned Failed / error, do NOT deduct customer wallet balance
-    if (resolvedStatus === 'failed') {
-      const failedTxn: ServerRechargeTransaction = {
+      const failedEvent = {
+        eventId: `EVT_RCH_FAILED_${txnRef}`,
+        eventType: 'RECHARGE_FAILED' as const,
+        verifiedByBackend: true,
+        idempotentFirstTrigger: true,
         txnRef,
-        saralCompanyOrderId,
-        saralProviderId: finalProviderId,
-        saralServiceId: finalServiceId,
-        saralCommission: 0,
-        saralRemark,
-        saralMessage,
-        saralResponseType: 'error',
-        userId,
+        transactionId: txnRef,
+        apiTransactionId: txnRecord.apiTransactionId,
+        operatorRefId: txnRecord.operatorRefId || 'FAILED',
         serviceCategory,
-        operatorId,
         operatorName,
         targetIdentifier: cleanTarget,
         circle,
-        planDescription:
-          planDescription || `${operatorName} Recharge ₹${parsedAmount}`,
         amount: parsedAmount,
-        cashbackAmount: 0,
-        status: 'failed',
-        apiRouteUsed: 'PRIMARY_RECHARGE_API',
-        apiMode: 'LIVE_API',
-        operatorRefId: liveOperatorId || 'FAILED',
-        createdAt: nowIso,
-        updatedAt: nowIso,
+        failureReason: parsed.failureReason,
+        refundStatus: txnRecord.refundStatus,
+        refundTransactionId: txnRecord.refundTransactionId,
+        refundAmount: refundRes.refundDelta,
+        updatedWalletBalance: refundRes.balanceAfter,
+        timestamp: updatedIso,
       };
-      serverRechargeTransactions.unshift(failedTxn);
 
       res.status(400).json({
         success: false,
-        code: 'SARAL_RECHARGE_FAILED',
-        message: `Live Saral Recharge Failed: ${saralMessage}${saralRemark && saralRemark !== saralMessage ? ` (${saralRemark})` : ''}. ₹0.00 deducted from your wallet.`,
-        transaction: failedTxn,
-        walletBalance: currentWalletBalance,
+        code: saralCall.calledLiveApi
+          ? 'SARAL_RECHARGE_FAILED'
+          : 'LIVE_SARAL_API_REQUIRED',
+        message: `Recharge Failed: ${parsed.failureReason}${refundRes.refunded ? ` · ₹${refundRes.refundDelta.toFixed(2)} automatically refunded to wallet (Ref: ${refundRes.refundTransactionId}).` : ''}`,
+        detectedServerIp: detectedServerOutboundIp,
+        detectedServerIpHistory,
+        isSaralIpWhitelisted,
+        transaction: txnRecord,
+        walletBalance: refundRes.balanceAfter,
+        refunded: refundRes.refunded,
+        refundTransactionId: refundRes.refundTransactionId,
+        ledgerEntries: [debitResult.ledgerEntry, refundRes.ledgerEntry].filter(
+          Boolean
+        ),
+        backendVerificationEvent: failedEvent,
         saralRequestUrl: saralCall.requestUrlMasked,
-        saralResponse: {
-          status: 'Failed',
-          message: saralMessage,
-          remark: saralRemark,
-          commission: 0,
-          type: 'error',
-          number: cleanTarget,
-          amount: parsedAmount,
-          request_order_id: txnRef,
-          order_id: saralCompanyOrderId,
-          operator_id: liveOperatorId,
-        },
+        saralResponse: parsed.sanitizedRaw,
       });
       return;
     }
 
+    // CASE B: PENDING (Explicit Pending OR Timeout/Network Error — DO NOT REFUND)
+    if (parsed.canonicalStatus === 'PENDING') {
+      txnRecord.status = 'pending';
+      txnRecord.canonicalStatus = 'PENDING';
+      txnRecord.refundStatus = 'none';
+      txnRecord.statusHistory.push({
+        status: 'PENDING',
+        source: saralCall.isTimeout || saralCall.isNetworkError ? 'TIMEOUT_GUARD' : 'SARAL_RECHARGE',
+        reason: parsed.failureReason,
+        timestamp: updatedIso,
+      });
+      saveStore(gatewayStore);
+
+      const pendingBalance = gatewayStore.walletBalances[userId] ?? debitResult.balanceAfter;
+      const pendingEvent = {
+        eventId: `EVT_RCH_PENDING_${txnRef}`,
+        eventType: 'RECHARGE_PENDING' as const,
+        verifiedByBackend: true,
+        idempotentFirstTrigger: true,
+        txnRef,
+        transactionId: txnRef,
+        apiTransactionId: txnRecord.apiTransactionId,
+        operatorRefId: txnRecord.operatorRefId,
+        serviceCategory,
+        operatorName,
+        targetIdentifier: cleanTarget,
+        circle,
+        amount: parsedAmount,
+        pendingReason: parsed.failureReason,
+        updatedWalletBalance: pendingBalance,
+        timestamp: updatedIso,
+      };
+
+      res.json({
+        success: true,
+        code: 'RECHARGE_PENDING',
+        message: `Transaction ${txnRef} is PENDING (${parsed.failureReason}). Checking status automatically via Saral RechargeStatus.`,
+        transaction: txnRecord,
+        walletBalance: pendingBalance,
+        ledgerEntries: [debitResult.ledgerEntry].filter(Boolean),
+        backendVerificationEvent: pendingEvent,
+        saralRequestUrl: saralCall.requestUrlMasked,
+        saralResponse: parsed.sanitizedRaw,
+      });
+      return;
+    }
+
+    // CASE C: CONFIRMED LIVE SUCCESS -> Credit Cashback / Commission ONCE
     const cashbackPct =
       serviceCategory === 'mobile'
         ? operatorId === 'jio'
@@ -2461,111 +2996,80 @@ async function startServer() {
           ? runtimeAdminConfig.cashbackRules.dthCashbackPct
           : 2.5;
 
-    const cashbackAmount =
-      resolvedStatus === 'pending'
-        ? 0
-        : Math.min(
-            runtimeAdminConfig.cashbackRules.billPaymentMaxCashback,
-            Number(((parsedAmount * cashbackPct) / 100).toFixed(2))
-          );
-
-    // Deduct recharge amount and credit cashback ONLY after live Saral response
-    const nextWalletBalance = Number(
-      (currentWalletBalance - parsedAmount + cashbackAmount).toFixed(2)
+    const cashbackAmount = Math.min(
+      runtimeAdminConfig.cashbackRules.billPaymentMaxCashback,
+      Number(((parsedAmount * cashbackPct) / 100).toFixed(2))
     );
-    gatewayStore.walletBalances[userId] = nextWalletBalance;
-    saveStore(gatewayStore);
 
-    if (resolvedStatus === 'success' && saralPartnerWalletBalance > 0) {
+    txnRecord.status = 'success';
+    txnRecord.canonicalStatus = 'SUCCESS';
+    txnRecord.commission = parsed.commission > 0 ? parsed.commission : cashbackAmount;
+    txnRecord.saralCommission = parsed.commission;
+    txnRecord.refundStatus = 'not_applicable';
+
+    const cashbackRes = creditCashbackOnceForRecharge(
+      gatewayStore,
+      txnRecord,
+      cashbackAmount,
+      updatedIso
+    );
+
+    if (saralPartnerWalletBalance > 0) {
       saralPartnerWalletBalance = Math.max(
         0,
         Number(
           (
             saralPartnerWalletBalance -
             parsedAmount +
-            saralCommission
+            parsed.commission
           ).toFixed(2)
         )
       );
     }
 
-    const newTxn: ServerRechargeTransaction = {
+    txnRecord.statusHistory.push({
+      status: 'SUCCESS',
+      source: 'SARAL_RECHARGE',
+      reason: `Confirmed SUCCESS by Saral API (Order ID: ${txnRecord.apiTransactionId || 'N/A'} · Operator Ref: ${txnRecord.operatorRefId || 'N/A'}).`,
+      timestamp: updatedIso,
+    });
+
+    recentRechargeGuardMap.set(dupKey, { timestampMs: nowMs, txnRef });
+    saveStore(gatewayStore);
+
+    const backendVerificationEvent = {
+      eventId: `EVT_RCH_SUCCESS_${txnRef}`,
+      eventType: 'RECHARGE_SUCCESS' as const,
+      verifiedByBackend: true,
+      idempotentFirstTrigger: true,
       txnRef,
-      saralCompanyOrderId,
-      saralProviderId: finalProviderId,
-      saralServiceId: finalServiceId,
-      saralCommission,
-      saralRemark,
-      saralMessage,
-      saralResponseType,
-      userId,
+      transactionId: txnRef,
+      apiTransactionId: txnRecord.apiTransactionId,
+      operatorRefId: txnRecord.operatorRefId,
       serviceCategory,
-      operatorId,
       operatorName,
       targetIdentifier: cleanTarget,
       circle,
-      planDescription:
-        planDescription || `${operatorName} Recharge ₹${parsedAmount}`,
       amount: parsedAmount,
-      cashbackAmount,
-      status: resolvedStatus,
-      apiRouteUsed: 'PRIMARY_RECHARGE_API',
-      apiMode: 'LIVE_API',
-      operatorRefId: liveOperatorId,
-      createdAt: nowIso,
-      updatedAt: nowIso,
+      cashbackAmount: txnRecord.cashbackAmount,
+      commission: txnRecord.commission,
+      planDescription: txnRecord.planDescription,
+      updatedWalletBalance: cashbackRes.balanceAfter,
+      timestamp: updatedIso,
     };
-
-    serverRechargeTransactions.unshift(newTxn);
-    if (resolvedStatus === 'success') {
-      recentRechargeGuardMap.set(dupKey, { timestampMs: nowMs, txnRef });
-    }
-
-    const backendVerificationEvent =
-      resolvedStatus === 'pending'
-        ? null
-        : {
-            eventId: `EVT_RCH_SUCCESS_${txnRef}`,
-            eventType: 'RECHARGE_SUCCESS' as const,
-            verifiedByBackend: true,
-            idempotentFirstTrigger: true,
-            txnRef,
-            operatorRefId: liveOperatorId,
-            serviceCategory,
-            operatorName,
-            targetIdentifier: cleanTarget,
-            circle,
-            amount: parsedAmount,
-            cashbackAmount,
-            planDescription: newTxn.planDescription,
-            updatedWalletBalance: nextWalletBalance,
-            timestamp: nowIso,
-          };
 
     res.json({
       success: true,
-      code:
-        resolvedStatus === 'pending' ? 'RECHARGE_PENDING' : 'RECHARGE_SUCCESS',
-      message:
-        resolvedStatus === 'pending'
-          ? `Live Transaction ${txnRef} (Order ID: ${saralCompanyOrderId}) is PENDING at operator. Use Saral RechargeStatus to verify.`
-          : `Live Recharge of ₹${parsedAmount} for ${cleanTarget} successful! (Order ID: ${saralCompanyOrderId} · Live Operator ID: ${liveOperatorId})`,
-      transaction: newTxn,
-      walletBalance: nextWalletBalance,
+      code: 'RECHARGE_SUCCESS',
+      message: `Live Recharge of ₹${parsedAmount} for ${cleanTarget} successful! (Order ID: ${txnRecord.apiTransactionId || txnRef} · Operator ID: ${txnRecord.operatorRefId || 'Verified'})`,
+      transaction: txnRecord,
+      walletBalance: cashbackRes.balanceAfter,
+      ledgerEntries: [debitResult.ledgerEntry, cashbackRes.ledgerEntry].filter(
+        Boolean
+      ),
       backendVerificationEvent,
       saralRequestUrl: saralCall.requestUrlMasked,
-      saralResponse: {
-        status: resolvedStatus === 'pending' ? 'Pending' : 'Success',
-        message: saralMessage,
-        remark: saralRemark,
-        commission: saralCommission,
-        type: saralResponseType,
-        number: cleanTarget,
-        amount: parsedAmount,
-        request_order_id: txnRef,
-        order_id: saralCompanyOrderId,
-        operator_id: liveOperatorId,
-      },
+      saralResponse: parsed.sanitizedRaw,
     });
   });
 
@@ -2578,12 +3082,27 @@ async function startServer() {
 
       const txn = serverRechargeTransactions.find(
         (t) =>
-          t.txnRef === txnRef || t.saralCompanyOrderId === txnRef
+          t.transactionId === txnRef ||
+          t.txnRef === txnRef ||
+          t.saralCompanyOrderId === txnRef
       );
       if (!txn) {
         res.status(404).json({
           success: false,
           message: `Transaction ${txnRef} not found on server.`,
+        });
+        return;
+      }
+
+      // If transaction already reached terminal SUCCESS or FAILED, return idempotent state immediately
+      if (txn.canonicalStatus === 'SUCCESS' || txn.canonicalStatus === 'FAILED') {
+        res.json({
+          success: true,
+          message: `Transaction ${txn.txnRef} is already finalized as ${txn.canonicalStatus}${txn.refundStatus === 'refunded' ? ` (Refunded · Ref: ${txn.refundTransactionId})` : ''}.`,
+          transaction: txn,
+          walletBalance: gatewayStore.walletBalances[txn.userId] ?? 2500,
+          backendVerificationEvent: null,
+          saralResponse: txn.rawApiResponse,
         });
         return;
       }
@@ -2597,92 +3116,133 @@ async function startServer() {
         }
       );
 
-      if (!saralStatusCall.calledLiveApi || !saralStatusCall.rawResponse) {
-        res.status(400).json({
-          success: false,
-          message:
-            saralStatusCall.errorMessage ||
-            'Could not verify status from live Saral RechargeStatus endpoint.',
-          transaction: txn,
-          walletBalance: gatewayStore.walletBalances[txn.userId] ?? 2500,
-          saralRequestUrl: saralStatusCall.requestUrlMasked,
-        });
-        return;
-      }
-
-      const raw = saralStatusCall.rawResponse;
-      const rawStatus = String(raw.status || '').toLowerCase();
-      const rawType = String(raw.type || '').toLowerCase();
-
-      if (raw.order_id) txn.saralCompanyOrderId = String(raw.order_id);
-      if (raw.operator_id) txn.operatorRefId = String(raw.operator_id);
-      if (raw.message) txn.saralMessage = String(raw.message);
-      if (raw.remark) txn.saralRemark = String(raw.remark);
-      if (raw.commission !== undefined) {
-        const parsedComm = Number(raw.commission);
-        if (Number.isFinite(parsedComm)) txn.saralCommission = parsedComm;
-      }
-
-      if (txn.status !== 'pending') {
-        res.json({
-          success: true,
-          message: `Live Saral RechargeStatus: Transaction ${txn.txnRef} (Order ID: ${txn.saralCompanyOrderId || 'N/A'}) is ${txn.status.toUpperCase()} (Live Operator ID: ${txn.operatorRefId}).`,
-          transaction: txn,
-          walletBalance: gatewayStore.walletBalances[txn.userId] ?? 2500,
-          backendVerificationEvent: null,
-          saralRequestUrl: saralStatusCall.requestUrlMasked,
-          saralResponse: raw,
-        });
-        return;
-      }
+      const parsed = parseSaralApiResponse(saralStatusCall.rawResponse, {
+        calledLiveApi: saralStatusCall.calledLiveApi,
+        isTimeout: saralStatusCall.isTimeout,
+        isNetworkError: saralStatusCall.isNetworkError,
+        errorMessage: saralStatusCall.errorMessage,
+        isStatusCheck: true,
+      });
 
       const nowIso = new Date().toISOString();
+      if (parsed.apiTransactionId) {
+        txn.apiTransactionId = parsed.apiTransactionId;
+        txn.saralCompanyOrderId = parsed.apiTransactionId;
+      }
+      if (parsed.operatorRefId) txn.operatorRefId = parsed.operatorRefId;
+      if (parsed.message) txn.saralMessage = parsed.message;
+      if (parsed.remark) txn.saralRemark = parsed.remark;
+      if (parsed.commission > 0) {
+        txn.saralCommission = parsed.commission;
+        txn.commission = parsed.commission;
+      }
+      if (parsed.sanitizedRaw) {
+        txn.rawApiResponse = parsed.sanitizedRaw;
+      }
+      txn.updatedAt = nowIso;
+
       const currentBal = gatewayStore.walletBalances[txn.userId] ?? 2500;
 
-      if (rawStatus === 'failed' || rawType === 'error') {
-        const refundedBal = Number((currentBal + txn.amount).toFixed(2));
-        gatewayStore.walletBalances[txn.userId] = refundedBal;
+      // Transition PENDING -> FAILED (Single idempotent refund)
+      if (parsed.canonicalStatus === 'FAILED') {
+        txn.status = 'failed';
+        txn.canonicalStatus = 'FAILED';
+        txn.saralResponseType = 'error';
+        txn.failureReason = parsed.failureReason;
+
+        const refundRes = refundWalletOnceForRecharge(
+          gatewayStore,
+          txn,
+          parsed.failureReason,
+          nowIso
+        );
+
+        txn.statusHistory.push({
+          status: 'FAILED',
+          source: 'SARAL_STATUS_CHECK',
+          reason: `${parsed.failureReason}${refundRes.refunded ? ` (Auto-refunded ₹${refundRes.refundDelta.toFixed(2)} · Ref: ${refundRes.refundTransactionId})` : ''}`,
+          timestamp: nowIso,
+        });
         saveStore(gatewayStore);
 
-        txn.status = 'failed';
-        txn.saralResponseType = 'error';
-        txn.updatedAt = nowIso;
+        const failedEvent = {
+          eventId: `EVT_RCH_FAILED_${txn.txnRef}`,
+          eventType: 'RECHARGE_FAILED' as const,
+          verifiedByBackend: true,
+          idempotentFirstTrigger: true,
+          txnRef: txn.txnRef,
+          transactionId: txn.transactionId,
+          apiTransactionId: txn.apiTransactionId,
+          operatorRefId: txn.operatorRefId || 'FAILED',
+          serviceCategory: txn.serviceCategory,
+          operatorName: txn.operatorName,
+          targetIdentifier: txn.targetIdentifier,
+          circle: txn.circle,
+          amount: txn.amount,
+          failureReason: txn.failureReason,
+          refundStatus: txn.refundStatus,
+          refundTransactionId: txn.refundTransactionId,
+          refundAmount: refundRes.refundDelta,
+          updatedWalletBalance: refundRes.balanceAfter,
+          timestamp: nowIso,
+        };
 
         res.json({
           success: true,
-          message: `Live Saral RechargeStatus verified ${txn.txnRef} as FAILED (${txn.saralMessage}). ₹${txn.amount.toFixed(2)} refunded to wallet.`,
+          message: `Live Saral RechargeStatus confirmed ${txn.txnRef} as FAILED (${txn.failureReason}).${refundRes.refunded ? ` ₹${refundRes.refundDelta.toFixed(2)} refunded to wallet (Ref: ${refundRes.refundTransactionId}).` : ''}`,
           transaction: txn,
-          walletBalance: refundedBal,
-          backendVerificationEvent: null,
+          walletBalance: refundRes.balanceAfter,
+          refunded: refundRes.refunded,
+          refundTransactionId: refundRes.refundTransactionId,
+          ledgerEntries: [refundRes.ledgerEntry].filter(Boolean),
+          backendVerificationEvent: failedEvent,
           saralRequestUrl: saralStatusCall.requestUrlMasked,
-          saralResponse: raw,
+          saralResponse: parsed.sanitizedRaw,
         });
         return;
       }
 
-      if (rawStatus !== 'success') {
+      // Still PENDING -> DO NOT REFUND
+      if (parsed.canonicalStatus === 'PENDING') {
+        txn.failureReason = parsed.failureReason;
+        saveStore(gatewayStore);
+
         res.json({
           success: true,
-          message: `Live Saral RechargeStatus: Transaction ${txn.txnRef} is still PENDING at operator switch.`,
+          message: `Live Saral RechargeStatus: Transaction ${txn.txnRef} is still PENDING (${parsed.failureReason}). Wallet is NOT refunded while pending.`,
           transaction: txn,
           walletBalance: currentBal,
           backendVerificationEvent: null,
           saralRequestUrl: saralStatusCall.requestUrlMasked,
-          saralResponse: raw,
+          saralResponse: parsed.sanitizedRaw,
         });
         return;
       }
 
-      // Live API Confirmed Success -> credit cashback
+      // Transition PENDING -> SUCCESS -> Credit cashback ONCE
       const cashbackEarned = Number(((txn.amount * 4.5) / 100).toFixed(2));
-      const updatedBal = Number((currentBal + cashbackEarned).toFixed(2));
-      gatewayStore.walletBalances[txn.userId] = updatedBal;
-      saveStore(gatewayStore);
+      const cashbackRes = creditCashbackOnceForRecharge(
+        gatewayStore,
+        txn,
+        cashbackEarned,
+        nowIso
+      );
 
       txn.status = 'success';
-      txn.cashbackAmount = cashbackEarned;
+      txn.canonicalStatus = 'SUCCESS';
       txn.saralResponseType = 'success';
-      txn.updatedAt = nowIso;
+      txn.failureReason = '';
+      txn.refundStatus = 'not_applicable';
+      if (txn.commission <= 0) {
+        txn.commission = cashbackEarned;
+      }
+      txn.statusHistory.push({
+        status: 'SUCCESS',
+        source: 'SARAL_STATUS_CHECK',
+        reason: `Confirmed SUCCESS via Saral RechargeStatus (Operator ID: ${txn.operatorRefId || 'Verified'}).`,
+        timestamp: nowIso,
+      });
+      saveStore(gatewayStore);
 
       const backendVerificationEvent = {
         eventId: `EVT_RCH_SUCCESS_${txn.txnRef}`,
@@ -2690,26 +3250,30 @@ async function startServer() {
         verifiedByBackend: true,
         idempotentFirstTrigger: true,
         txnRef: txn.txnRef,
+        transactionId: txn.transactionId,
+        apiTransactionId: txn.apiTransactionId,
         operatorRefId: txn.operatorRefId,
         serviceCategory: txn.serviceCategory,
         operatorName: txn.operatorName,
         targetIdentifier: txn.targetIdentifier,
         circle: txn.circle,
         amount: txn.amount,
-        cashbackAmount: cashbackEarned,
+        cashbackAmount: txn.cashbackAmount,
+        commission: txn.commission,
         planDescription: txn.planDescription,
-        updatedWalletBalance: updatedBal,
+        updatedWalletBalance: cashbackRes.balanceAfter,
         timestamp: nowIso,
       };
 
       res.json({
         success: true,
-        message: `Live Saral RechargeStatus confirmed ${txn.txnRef} SUCCESS (Order ID: ${txn.saralCompanyOrderId} · Live Operator ID: ${txn.operatorRefId}).`,
+        message: `Live Saral RechargeStatus confirmed ${txn.txnRef} SUCCESS (Order ID: ${txn.saralCompanyOrderId || txn.txnRef} · Operator ID: ${txn.operatorRefId || 'Verified'}).`,
         transaction: txn,
-        walletBalance: updatedBal,
+        walletBalance: cashbackRes.balanceAfter,
+        ledgerEntries: [cashbackRes.ledgerEntry].filter(Boolean),
         backendVerificationEvent,
         saralRequestUrl: saralStatusCall.requestUrlMasked,
-        saralResponse: raw,
+        saralResponse: parsed.sanitizedRaw,
       });
     }
   );
@@ -2734,6 +3298,8 @@ async function startServer() {
       hasPinConfigured: Boolean(getSaralPin()),
       maskedApiKey: getMaskedSaralApiKey(),
       detectedServerIp: detectedServerOutboundIp,
+      detectedServerIpHistory,
+      isSaralIpWhitelisted,
       partnerWalletBalance: saralPartnerWalletBalance,
       endpoints: {
         recharge: `${SARAL_BASE_URL}/Recharge?api_key={API_KEY}&provider_id={PROVIDER_CODE}&service_id=1&number={NUMBER}&amount={AMOUNT}&pin={PIN}&request_order_id={ORDER_ID}&optional_1={OPTIONAL1}&optional_2={OPTIONAL2}&optional_3={OPTIONAL3}&optional_4={OPTIONAL4}&optional_5={OPTIONAL5}`,
@@ -2751,6 +3317,219 @@ async function startServer() {
     });
   });
 
+  // Live IP Whitelist & Connection Verification - (GET, POST): /api/saral/verify-ip
+  const handleSaralVerifyIp = async (_req: Request, res: Response) => {
+    const probe = await probeSaralOutboundIp();
+    res.json({
+      success: true,
+      ...probe,
+      checkedAt: new Date().toISOString(),
+    });
+  };
+  app.get('/api/saral/verify-ip', handleSaralVerifyIp);
+  app.post('/api/saral/verify-ip', handleSaralVerifyIp);
+
+  // Saral Partner Portal OTP Trigger for In-App IP Whitelisting: /api/saral/portal-send-otp
+  app.post('/api/saral/portal-send-otp', async (req: Request, res: Response) => {
+    const mobileNumber = String(req.body?.mobile_number || '9101779375').trim();
+    const password = String(req.body?.password || getSaralPin() || '').trim();
+    if (!mobileNumber || !password) {
+      res.status(400).json({
+        success: false,
+        message: 'Saral mobile number and password/PIN are required.',
+      });
+      return;
+    }
+
+    try {
+      const loginPageRes = await fetch('https://saralrecharge.co.in/users/login', {
+        signal: AbortSignal.timeout(10000),
+      });
+      const html = await loginPageRes.text();
+      const rawCookies = loginPageRes.headers.getSetCookie
+        ? loginPageRes.headers.getSetCookie()
+        : [];
+      saralPortalSessionCookie = rawCookies
+        .map((c) => c.split(';')[0])
+        .join('; ');
+      const tokenMatch = html.match(/_token:\s*'([^']+)'/);
+      saralPortalCsrfToken = tokenMatch ? tokenMatch[1] : '';
+
+      const loginCheckRes = await fetch(
+        'https://saralrecharge.co.in/users/login-check',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            'X-Requested-With': 'XMLHttpRequest',
+            Cookie: saralPortalSessionCookie,
+          },
+          body: new URLSearchParams({
+            mobile_number: mobileNumber,
+            password,
+            _token: saralPortalCsrfToken,
+          }).toString(),
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      const nextCookies = loginCheckRes.headers.getSetCookie
+        ? loginCheckRes.headers.getSetCookie()
+        : [];
+      if (nextCookies.length > 0) {
+        saralPortalSessionCookie = nextCookies
+          .map((c) => c.split(';')[0])
+          .join('; ');
+      }
+
+      const data = (await loginCheckRes.json()) as {
+        type?: string;
+        message?: string;
+      };
+      res.json({
+        success: data.type === 'otp_verify' || data.type === 'success',
+        type: data.type || 'info',
+        detectedServerIp: detectedServerOutboundIp,
+        message:
+          data.message ||
+          `OTP sent to your registered Saral Recharge mobile (${mobileNumber}) & email.`,
+      });
+    } catch (err) {
+      res.status(500).json({
+        success: false,
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unable to reach saralrecharge.co.in/users/login',
+      });
+    }
+  });
+
+  // Saral Partner Portal OTP Verification & IP Sync: /api/saral/portal-verify-otp
+  app.post('/api/saral/portal-verify-otp', async (req: Request, res: Response) => {
+    const mobileNumber = String(req.body?.mobile_number || '9101779375').trim();
+    const password = String(req.body?.password || getSaralPin() || '').trim();
+    const otp = String(req.body?.otp || '').trim();
+    if (!otp) {
+      res.status(400).json({
+        success: false,
+        message: 'Please enter the OTP received on your mobile/email.',
+      });
+      return;
+    }
+
+    try {
+      const otpRes = await fetch(
+        'https://saralrecharge.co.in/users/check-otp-login',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            'X-Requested-With': 'XMLHttpRequest',
+            Cookie: saralPortalSessionCookie,
+          },
+          body: new URLSearchParams({
+            mobile_number: mobileNumber,
+            password,
+            otp,
+            _token: saralPortalCsrfToken,
+          }).toString(),
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      const nextCookies = otpRes.headers.getSetCookie
+        ? otpRes.headers.getSetCookie()
+        : [];
+      if (nextCookies.length > 0) {
+        saralPortalSessionCookie = nextCookies
+          .map((c) => c.split(';')[0])
+          .join('; ');
+      }
+
+      const data = (await otpRes.json()) as {
+        type?: string;
+        message?: string;
+      };
+
+      if (data.type !== 'success') {
+        res.status(400).json({
+          success: false,
+          message: data.message || 'OTP verification failed on saralrecharge.co.in.',
+        });
+        return;
+      }
+
+      // Probe common Saral API settings / IP update routes in the authenticated session
+      const dashRes = await fetch('https://saralrecharge.co.in/users/dashboard', {
+        headers: { Cookie: saralPortalSessionCookie },
+        signal: AbortSignal.timeout(10000),
+      });
+      const dashHtml = await dashRes.text();
+      const dashLinks = Array.from(
+        dashHtml.matchAll(/href=["']([^"']*(?:api|ip|setting|developer|token)[^"']*)["']/gi)
+      ).map((m) => m[1]);
+
+      for (const link of dashLinks.slice(0, 5)) {
+        const targetUrl = link.startsWith('http')
+          ? link
+          : `https://saralrecharge.co.in/${link.replace(/^\/+/, '')}`;
+        try {
+          const pageRes = await fetch(targetUrl, {
+            headers: { Cookie: saralPortalSessionCookie },
+            signal: AbortSignal.timeout(8000),
+          });
+          const pageHtml = await pageRes.text();
+          const tokenM =
+            pageHtml.match(/name=["']_token["']\s+value=["']([^"']+)["']/i) ||
+            pageHtml.match(/_token:\s*['"]([^'"]+)['"]/i);
+          const formActionM = pageHtml.match(
+            /<form[^>]*action=["']([^"']*(?:ip|api|setting|update)[^"']*)["']/i
+          );
+          if (formActionM && tokenM) {
+            const postUrl = formActionM[1].startsWith('http')
+              ? formActionM[1]
+              : `https://saralrecharge.co.in/${formActionM[1].replace(/^\/+/, '')}`;
+            await fetch(postUrl, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                Cookie: saralPortalSessionCookie,
+              },
+              body: new URLSearchParams({
+                _token: tokenM[1],
+                ip_address: detectedServerOutboundIp,
+                ip: detectedServerOutboundIp,
+                whitelist_ip: detectedServerOutboundIp,
+              }).toString(),
+              signal: AbortSignal.timeout(8000),
+            });
+          }
+        } catch {
+          // Continue scanning
+        }
+      }
+
+      const verifyAfter = await probeSaralOutboundIp();
+      res.json({
+        success: true,
+        isWhitelisted: verifyAfter.isWhitelisted,
+        detectedServerIp: verifyAfter.detectedServerIp,
+        message: verifyAfter.isWhitelisted
+          ? `Server IP ${verifyAfter.detectedServerIp} is now WHITELISTED & active on saralrecharge.co.in!`
+          : `Saral Portal login verified (${data.message}). Please confirm IP ${verifyAfter.detectedServerIp} is saved in API Settings → IP Whitelist.`,
+      });
+    } catch (err) {
+      res.status(500).json({
+        success: false,
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Failed to verify OTP with saralrecharge.co.in',
+      });
+    }
+  });
+
   // Balance Check - (GET, POST): /api/saral/balance (LIVE ONLY)
   const handleSaralBalanceCheck = async (_req: Request, res: Response) => {
     const call = await invokeSaralPartnerEndpoint('Balance', {
@@ -2761,6 +3540,9 @@ async function startServer() {
       res.status(400).json({
         type: 'error',
         balance: saralPartnerWalletBalance,
+        detectedServerIp: detectedServerOutboundIp,
+        detectedServerIpHistory,
+        isSaralIpWhitelisted,
         message:
           call.errorMessage ||
           'Failed to fetch live balance from saralrecharge.co.in.',
@@ -2772,6 +3554,25 @@ async function startServer() {
     }
 
     const raw = call.rawResponse;
+    const rawMsg = String(raw.message || '');
+
+    // If Saral's Laravel router returns 404 for /Balance, automatically probe /RechargeStatus so we still detect the live Server IP and API Key whitelist status
+    if (rawMsg.toLowerCase().includes('could not be found')) {
+      const probe = await probeSaralOutboundIp();
+      res.json({
+        type: probe.isWhitelisted ? 'success' : 'error',
+        balance: saralPartnerWalletBalance,
+        detectedServerIp: probe.detectedServerIp,
+        detectedServerIpHistory: probe.detectedServerIpHistory,
+        isSaralIpWhitelisted: probe.isWhitelisted,
+        message: probe.message,
+        apiMode: 'LIVE_API',
+        requestUrl: call.requestUrlMasked,
+        checkedAt: new Date().toISOString(),
+      });
+      return;
+    }
+
     const parsedBal = Number(raw.balance);
     if (Number.isFinite(parsedBal)) {
       saralPartnerWalletBalance = parsedBal;
@@ -2779,6 +3580,9 @@ async function startServer() {
     res.json({
       type: String(raw.type || 'success'),
       balance: Number.isFinite(parsedBal) ? parsedBal : raw.balance ?? 0,
+      detectedServerIp: detectedServerOutboundIp,
+      detectedServerIpHistory,
+      isSaralIpWhitelisted,
       message: String(
         raw.message || 'Live Wallet Balance Fetched from Saral Recharge V1'
       ),
@@ -2945,25 +3749,44 @@ async function startServer() {
     if (!txn) {
       outcome = `UNMATCHED_ORDER: Webhook received for request_order_id=${rawRequestOrderId || 'EMPTY'}, order_id=${rawOrderId} (${normalizedStatus}). Logged for reconciliation.`;
     } else {
-      const previousStatus = txn.status;
+      txn.apiTransactionId = rawOrderId || txn.apiTransactionId;
       txn.saralCompanyOrderId = rawOrderId || txn.saralCompanyOrderId;
       txn.operatorRefId = rawOperatorId || txn.operatorRefId;
       txn.updatedAt = nowIso;
+      txn.rawApiResponse = sanitizeSaralResponse({
+        webhook: true,
+        request_order_id: rawRequestOrderId,
+        order_id: rawOrderId,
+        status: normalizedStatus,
+        amount: rawAmount || txn.amount,
+        operator_id: rawOperatorId,
+      });
 
       if (normalizedStatus === 'Success') {
         txn.status = 'success';
+        txn.canonicalStatus = 'SUCCESS';
+        txn.failureReason = '';
+        txn.refundStatus = 'not_applicable';
         txn.saralResponseType = 'success';
         txn.saralMessage = 'Webhook Callback: Success';
         txn.saralRemark = `Operator ID ${rawOperatorId} confirmed via Saral GET Webhook`;
 
-        let currentBal = gatewayStore.walletBalances[txn.userId] ?? 2500;
-        if (previousStatus === 'pending' && txn.cashbackAmount === 0) {
-          const cashbackEarned = Number(((txn.amount * 4.5) / 100).toFixed(2));
-          txn.cashbackAmount = cashbackEarned;
-          currentBal = Number((currentBal + cashbackEarned).toFixed(2));
-          gatewayStore.walletBalances[txn.userId] = currentBal;
-          saveStore(gatewayStore);
-        }
+        const cashbackEarned = Number(((txn.amount * 4.5) / 100).toFixed(2));
+        const cbkRes = creditCashbackOnceForRecharge(
+          gatewayStore,
+          txn,
+          cashbackEarned,
+          nowIso
+        );
+        if (txn.commission <= 0) txn.commission = cashbackEarned;
+
+        txn.statusHistory.push({
+          status: 'SUCCESS',
+          source: 'SARAL_WEBHOOK',
+          reason: `Confirmed SUCCESS via Saral Webhook (Operator ID: ${rawOperatorId}).`,
+          timestamp: nowIso,
+        });
+        saveStore(gatewayStore);
 
         outcome = `WEBHOOK_SUCCESS_APPLIED: Transaction ${txn.txnRef} marked SUCCESS (Company Order: ${rawOrderId}, Live Operator ID: ${rawOperatorId}).`;
         backendVerificationEvent = {
@@ -2972,6 +3795,8 @@ async function startServer() {
           verifiedByBackend: true,
           idempotentFirstTrigger: true,
           txnRef: txn.txnRef,
+          transactionId: txn.transactionId,
+          apiTransactionId: txn.apiTransactionId,
           operatorRefId: txn.operatorRefId,
           serviceCategory: txn.serviceCategory,
           operatorName: txn.operatorName,
@@ -2979,30 +3804,59 @@ async function startServer() {
           circle: txn.circle,
           amount: txn.amount,
           cashbackAmount: txn.cashbackAmount,
+          commission: txn.commission,
           planDescription: txn.planDescription,
-          updatedWalletBalance: currentBal,
+          updatedWalletBalance: cbkRes.balanceAfter,
           timestamp: nowIso,
         };
       } else {
-        // Failed or Refunded -> Idempotently refund user wallet if not already failed/refunded
-        const targetState =
-          normalizedStatus === 'Refunded' ? 'refunded' : 'failed';
-        if (previousStatus !== 'failed' && previousStatus !== 'refunded') {
-          const currentBal = gatewayStore.walletBalances[txn.userId] ?? 2500;
-          const netRefund = Number(
-            (txn.amount - (txn.cashbackAmount || 0)).toFixed(2)
-          );
-          const nextBal = Number((currentBal + netRefund).toFixed(2));
-          gatewayStore.walletBalances[txn.userId] = nextBal;
-          saveStore(gatewayStore);
-          walletRefundedDelta = netRefund;
-          txn.cashbackAmount = 0;
-        }
-        txn.status = targetState;
+        // Failed or Refunded -> Strictly single idempotent refund
+        const reason = `Saral Webhook Callback: ${normalizedStatus}`;
+        const refundRes = refundWalletOnceForRecharge(
+          gatewayStore,
+          txn,
+          reason,
+          nowIso
+        );
+        walletRefundedDelta = refundRes.refundDelta;
+        txn.status = 'failed';
+        txn.canonicalStatus = 'FAILED';
+        txn.failureReason = reason;
         txn.saralResponseType = 'error';
-        txn.saralMessage = `Webhook Callback: ${normalizedStatus}`;
-        txn.saralRemark = `Auto-refunded ₹${walletRefundedDelta.toFixed(2)} upon Saral ${normalizedStatus} callback`;
-        outcome = `WEBHOOK_${normalizedStatus.toUpperCase()}_REFUNDED: Transaction ${txn.txnRef} marked ${targetState.toUpperCase()}. Refunded +₹${walletRefundedDelta.toFixed(2)} to user wallet.`;
+        txn.saralMessage = reason;
+        txn.saralRemark = refundRes.alreadyRefunded
+          ? `Already refunded earlier (Ref: ${refundRes.refundTransactionId}) — duplicate refund blocked.`
+          : `Auto-refunded ₹${walletRefundedDelta.toFixed(2)} (Ref: ${refundRes.refundTransactionId})`;
+        txn.statusHistory.push({
+          status: 'FAILED',
+          source: 'SARAL_WEBHOOK',
+          reason: txn.saralRemark,
+          timestamp: nowIso,
+        });
+        saveStore(gatewayStore);
+
+        outcome = `WEBHOOK_${normalizedStatus.toUpperCase()}_REFUNDED: Transaction ${txn.txnRef} marked FAILED. Refunded +₹${walletRefundedDelta.toFixed(2)} (Ref: ${refundRes.refundTransactionId || 'N/A'}).`;
+        backendVerificationEvent = {
+          eventId: `EVT_RCH_FAILED_${txn.txnRef}`,
+          eventType: 'RECHARGE_FAILED' as const,
+          verifiedByBackend: true,
+          idempotentFirstTrigger: !refundRes.alreadyRefunded,
+          txnRef: txn.txnRef,
+          transactionId: txn.transactionId,
+          apiTransactionId: txn.apiTransactionId,
+          operatorRefId: txn.operatorRefId,
+          serviceCategory: txn.serviceCategory,
+          operatorName: txn.operatorName,
+          targetIdentifier: txn.targetIdentifier,
+          circle: txn.circle,
+          amount: txn.amount,
+          failureReason: txn.failureReason,
+          refundStatus: txn.refundStatus,
+          refundTransactionId: txn.refundTransactionId,
+          refundAmount: refundRes.refundDelta,
+          updatedWalletBalance: refundRes.balanceAfter,
+          timestamp: nowIso,
+        };
       }
     }
 
@@ -3120,23 +3974,49 @@ async function startServer() {
     const nowIso = new Date().toISOString();
 
     serverRechargeTransactions.unshift({
+      transactionId: transferRef,
       txnRef: transferRef,
       userId: senderId,
+      mobileNumber: resolvedAddress,
+      targetIdentifier: resolvedAddress,
       serviceCategory: 'wallet_transfer',
       operatorId: 'rex_wallet',
       operatorName: `Wallet Transfer (${resolvedAddress})`,
-      targetIdentifier: resolvedAddress,
       circle: 'Recharge Expres Wallet',
       planDescription: `${note || 'Wallet Transfer'} to ${recipientUser?.fullName || resolvedAddress}`,
       amount: parsedAmount,
+      commission: 0,
+      saralCommission: 0,
       cashbackAmount: 0,
+      paymentMethod: 'Wallet',
+      apiTransactionId: transferRef,
+      saralCompanyOrderId: transferRef,
+      operatorRefId: transferRef,
+      saralProviderId: 'WALLET',
+      saralServiceId: '1',
       status: 'success',
+      canonicalStatus: 'SUCCESS',
+      failureReason: '',
+      saralMessage: 'Wallet Transfer Successful',
+      saralRemark: note || 'Wallet Transfer',
+      saralResponseType: 'success',
+      refundStatus: 'not_applicable',
+      refundTransactionId: '',
+      rawApiResponse: null,
+      statusHistory: [
+        {
+          status: 'SUCCESS',
+          source: 'INITIATED',
+          reason: `Transferred ₹${parsedAmount.toFixed(2)} to ${resolvedAddress}`,
+          timestamp: nowIso,
+        },
+      ],
       apiRouteUsed: 'INTERNAL_WALLET_LEDGER',
       apiMode: 'LIVE_API',
-      operatorRefId: transferRef,
       createdAt: nowIso,
       updatedAt: nowIso,
     });
+    saveStore(gatewayStore);
 
     res.json({
       success: true,

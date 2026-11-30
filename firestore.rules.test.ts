@@ -14,4 +14,8 @@ export const DIRTY_DOZEN_TESTS = [
   { id: 10, name: 'Blanket Transaction List Scraping', expected: 'PERMISSION_DENIED' },
   { id: 11, name: 'ID Poisoning Attack', expected: 'PERMISSION_DENIED' },
   { id: 12, name: 'Unauthorized Admin Config Tampering', expected: 'PERMISSION_DENIED' },
+  { id: 13, name: 'Cross-User Read on recharge_transactions', expected: 'PERMISSION_DENIED' },
+  { id: 14, name: 'Terminal FAILED/SUCCESS Mutation on recharge_transactions', expected: 'PERMISSION_DENIED' },
+  { id: 15, name: 'Wallet Ledger Update or Delete Attempt', expected: 'PERMISSION_DENIED' },
 ];
+

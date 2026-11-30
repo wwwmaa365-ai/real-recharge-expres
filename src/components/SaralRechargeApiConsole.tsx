@@ -37,6 +37,7 @@ export interface SaralWebhookLogItem {
 }
 
 interface SaralProviderItem {
+  id?: number;
   operatorKey: string;
   providerId: string;
   serviceId: string;
@@ -51,6 +52,8 @@ interface SaralConfigPayload {
   hasPinConfigured: boolean;
   maskedApiKey?: string;
   detectedServerIp?: string;
+  detectedServerIpHistory?: string[];
+  isSaralIpWhitelisted?: boolean;
   partnerWalletBalance: number;
   endpoints: {
     recharge: string;
@@ -269,7 +272,7 @@ export const SaralRechargeApiConsole: React.FC<SaralRechargeApiConsoleProps> = (
   };
 
   const handleCopyServerIp = async () => {
-    const ip = saralConfig?.detectedServerIp || '34.34.244.50';
+    const ip = saralConfig?.detectedServerIp || '34.34.244.131';
     try {
       await navigator.clipboard.writeText(ip);
       setCopiedServerIp(true);
@@ -310,6 +313,17 @@ export const SaralRechargeApiConsole: React.FC<SaralRechargeApiConsoleProps> = (
                 ? 'PIN CONFIGURED'
                 : 'SET SARAL_RECHARGE_PIN IN SECRETS'}
             </span>
+            <span
+              className={`px-2 py-0.5 rounded text-[10px] font-black ${
+                saralConfig?.isSaralIpWhitelisted
+                  ? 'bg-emerald-500 text-white'
+                  : 'bg-amber-400 text-slate-950'
+              }`}
+            >
+              {saralConfig?.isSaralIpWhitelisted
+                ? `IP WHITELISTED ✓ (${saralConfig.detectedServerIp || '34.34.244.131'})`
+                : `WHITELIST IP: ${saralConfig?.detectedServerIp || '34.34.244.131'}`}
+            </span>
           </div>
           <h3 className="text-base sm:text-lg font-black">
             Saral Recharge API Partner V1 Integration (saralrecharge.co.in)
@@ -319,8 +333,8 @@ export const SaralRechargeApiConsole: React.FC<SaralRechargeApiConsoleProps> = (
           </p>
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <span className="text-[11px] font-mono bg-white/15 px-2.5 py-1 rounded-lg text-amber-200 font-bold">
-              Server Outbound IP for Saral Whitelist:{' '}
-              <b>{saralConfig?.detectedServerIp || '34.34.244.50'}</b>
+              Active Server Outbound IP for Saral Whitelist:{' '}
+              <b>{saralConfig?.detectedServerIp || '34.34.244.131'}</b>
             </span>
             <button
               onClick={handleCopyServerIp}
@@ -330,17 +344,17 @@ export const SaralRechargeApiConsole: React.FC<SaralRechargeApiConsoleProps> = (
               <span>
                 {copiedServerIp
                   ? 'IP Copied!'
-                  : `Copy IP (${saralConfig?.detectedServerIp || '34.34.244.50'})`}
+                  : `Copy IP (${saralConfig?.detectedServerIp || '34.34.244.131'})`}
               </span>
             </button>
           </div>
         </div>
 
-        {/* Live Balance Check Widget */}
+        {/* Live Balance & IP Whitelist Check Widget */}
         <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3.5 border border-white/20 flex items-center justify-between gap-4 min-w-[240px]">
           <div>
             <span className="text-[10px] uppercase tracking-wider text-purple-200 font-bold block">
-              Saral Partner Wallet Balance
+              Saral Partner Wallet &amp; IP Check
             </span>
             <p className="text-xl font-black text-amber-300">
               ₹
@@ -354,7 +368,7 @@ export const SaralRechargeApiConsole: React.FC<SaralRechargeApiConsoleProps> = (
               })}
             </p>
             {balanceResult && (
-              <span className="text-[10px] text-emerald-300 font-bold block">
+              <span className="text-[10px] text-emerald-300 font-bold block max-w-[260px] leading-snug">
                 type: {balanceResult.type} · {balanceResult.message}
               </span>
             )}
@@ -367,7 +381,7 @@ export const SaralRechargeApiConsole: React.FC<SaralRechargeApiConsoleProps> = (
             <RefreshCw
               className={`w-3.5 h-3.5 ${loadingBalance ? 'animate-spin' : ''}`}
             />
-            <span>Check Balance</span>
+            <span>Verify Live IP</span>
           </button>
         </div>
       </div>
@@ -646,30 +660,64 @@ export const SaralRechargeApiConsole: React.FC<SaralRechargeApiConsoleProps> = (
 
       {/* Provider ID (provider_id) & Service ID (pass 1) Reference + Recent Complaints & Webhook Logs */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Provider Code Table */}
-        <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
-          <h4 className="text-xs font-black uppercase text-slate-800 dark:text-slate-100">
-            Saral Recharge Provider Codes (provider_id &amp; service_id = 1)
-          </h4>
-          <div className="max-h-48 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-700 text-xs">
-            {(saralConfig?.providerTable || []).map((p) => (
-              <div
-                key={p.operatorKey}
-                className="py-1.5 flex items-center justify-between gap-2"
-              >
-                <div>
-                  <span className="font-black text-slate-800 dark:text-slate-100">
-                    {p.label}
-                  </span>{' '}
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold">
-                    {p.category}
-                  </span>
-                </div>
-                <div className="font-mono text-[11px] font-bold text-purple-700 dark:text-purple-300">
-                  provider_id: {p.providerId} · service_id: {p.serviceId}
-                </div>
-              </div>
-            ))}
+        {/* Official Saral Recharge Provider Code Table (ID | Provider Details | Provider Code) */}
+        <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-xs font-black uppercase text-slate-800 dark:text-slate-100">
+              Official Saral Recharge Provider Codes (provider_id &amp; service_id = 1)
+            </h4>
+            <span className="px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900/50 text-purple-800 dark:text-purple-200 text-[10px] font-black">
+              10 Official Providers
+            </span>
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 max-h-64 overflow-y-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-100 dark:bg-slate-800 text-[11px] font-black text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700 sticky top-0">
+                <tr>
+                  <th className="py-2 px-3 w-12">ID</th>
+                  <th className="py-2 px-3">Provider Details</th>
+                  <th className="py-2 px-3 text-right">Provider Code</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+                {(
+                  saralConfig?.providerTable || [
+                    { id: 1, operatorKey: 'bsnl_special', category: 'Mobile', label: 'Bsnl - Special Recharge', providerId: '6', serviceId: '1' },
+                    { id: 2, operatorKey: 'airtel', category: 'Mobile', label: 'Airtel', providerId: '35', serviceId: '1' },
+                    { id: 3, operatorKey: 'vi', category: 'Mobile', label: 'VI', providerId: '10', serviceId: '1' },
+                    { id: 4, operatorKey: 'jio', category: 'Mobile', label: 'Reliance Jio', providerId: '8', serviceId: '1' },
+                    { id: 5, operatorKey: 'bsnl', category: 'Mobile', label: 'Bsnl - Top Up', providerId: '7', serviceId: '1' },
+                    { id: 6, operatorKey: 'airteldth', category: 'Dth', label: 'Airtel Digital Tv', providerId: '11', serviceId: '1' },
+                    { id: 7, operatorKey: 'dishtv', category: 'Dth', label: 'Dish Tv', providerId: '12', serviceId: '1' },
+                    { id: 8, operatorKey: 'sundirect', category: 'Dth', label: 'Sun Direct', providerId: '13', serviceId: '1' },
+                    { id: 9, operatorKey: 'tataplay', category: 'Dth', label: 'Tata Sky', providerId: '14', serviceId: '1' },
+                    { id: 10, operatorKey: 'd2h', category: 'Dth', label: 'Videocon D2h', providerId: '15', serviceId: '1' },
+                  ]
+                ).map((p, idx) => (
+                  <tr
+                    key={p.operatorKey}
+                    className="hover:bg-purple-50/40 dark:hover:bg-slate-800/40 transition-colors"
+                  >
+                    <td className="py-2 px-3 font-bold text-slate-600 dark:text-slate-400">
+                      {p.id ?? idx + 1}
+                    </td>
+                    <td className="py-2 px-3">
+                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
+                        {p.category}
+                      </span>
+                      <span className="font-black text-slate-900 dark:text-white">
+                        {p.label}
+                      </span>
+                    </td>
+                    <td className="py-2 px-3 text-right">
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-purple-100 dark:bg-purple-900/50 text-purple-900 dark:text-purple-200 font-mono text-xs font-black">
+                        {p.providerId}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
 

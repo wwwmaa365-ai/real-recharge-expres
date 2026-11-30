@@ -253,6 +253,108 @@ export function playRechargeSuccessSound(prefs: CelebrationPreferences): void {
 }
 
 /**
+ * Plays a distinct low descending alert sound when a recharge is confirmed FAILED.
+ */
+export function playRechargeFailedSound(prefs: CelebrationPreferences): void {
+  triggerHapticVibration([100, 60, 100, 60, 180], prefs);
+
+  if (!prefs.rechargeSuccessSound || prefs.soundVolume <= 0.01) return;
+  if (
+    typeof document !== 'undefined' &&
+    document.visibilityState === 'hidden'
+  ) {
+    return;
+  }
+
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  try {
+    const now = ctx.currentTime;
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(prefs.soundVolume * 0.35, now);
+    masterGain.connect(ctx.destination);
+
+    // Distinct descending minor alert tones (G4 -> Eb4 -> Bb3)
+    const failNotes = [
+      { freq: 392.0, offset: 0, dur: 0.22 },
+      { freq: 311.13, offset: 0.19, dur: 0.24 },
+      { freq: 233.08, offset: 0.4, dur: 0.42 },
+    ];
+    failNotes.forEach((note) => {
+      const start = now + note.offset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(note.freq, start);
+      osc.frequency.exponentialRampToValueAtTime(
+        note.freq * 0.94,
+        start + note.dur
+      );
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.36, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0008, start + note.dur);
+
+      osc.connect(gain);
+      gain.connect(masterGain);
+      osc.start(start);
+      osc.stop(start + note.dur + 0.02);
+    });
+  } catch {
+    // Graceful fallback
+  }
+}
+
+/**
+ * Plays a calm two-pulse notification chime when a recharge enters PENDING status.
+ */
+export function playRechargePendingSound(prefs: CelebrationPreferences): void {
+  triggerHapticVibration([65, 90, 65], prefs);
+
+  if (!prefs.rechargeSuccessSound || prefs.soundVolume <= 0.01) return;
+  if (
+    typeof document !== 'undefined' &&
+    document.visibilityState === 'hidden'
+  ) {
+    return;
+  }
+
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  try {
+    const now = ctx.currentTime;
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(prefs.soundVolume * 0.3, now);
+    masterGain.connect(ctx.destination);
+
+    const pendingNotes = [
+      { freq: 587.33, offset: 0, dur: 0.22 },
+      { freq: 659.25, offset: 0.22, dur: 0.28 },
+    ];
+    pendingNotes.forEach((note) => {
+      const start = now + note.offset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(note.freq, start);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.28, start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0008, start + note.dur);
+
+      osc.connect(gain);
+      gain.connect(masterGain);
+      osc.start(start);
+      osc.stop(start + note.dur + 0.03);
+    });
+  } catch {
+    // Graceful fallback
+  }
+}
+
+/**
  * Plays a crisp Golden Coin Cascade Chime when a wallet credit arrives.
  */
 export function playWalletCoinCreditSound(prefs: CelebrationPreferences): void {

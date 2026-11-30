@@ -12,11 +12,94 @@ export interface TelecomOperator {
   name: string;
   brandTitle: string;
   shortCode: string;
+  saralProviderCode: string;
+  saralSpecialProviderCode?: string;
   accentColor: string;
   badgeBg: string;
   retailerCommissionPct: number;
   customerCashbackPct: number;
 }
+
+export interface SaralOfficialProviderEntry {
+  id: number;
+  category: 'Mobile' | 'Dth';
+  providerDetails: string;
+  providerCode: string;
+  operatorKey: string;
+}
+
+export const SARAL_OFFICIAL_PROVIDERS: SaralOfficialProviderEntry[] = [
+  {
+    id: 1,
+    category: 'Mobile',
+    providerDetails: 'Bsnl - Special Recharge',
+    providerCode: '6',
+    operatorKey: 'bsnl_special',
+  },
+  {
+    id: 2,
+    category: 'Mobile',
+    providerDetails: 'Airtel',
+    providerCode: '35',
+    operatorKey: 'airtel',
+  },
+  {
+    id: 3,
+    category: 'Mobile',
+    providerDetails: 'VI',
+    providerCode: '10',
+    operatorKey: 'vi',
+  },
+  {
+    id: 4,
+    category: 'Mobile',
+    providerDetails: 'Reliance Jio',
+    providerCode: '8',
+    operatorKey: 'jio',
+  },
+  {
+    id: 5,
+    category: 'Mobile',
+    providerDetails: 'Bsnl - Top Up',
+    providerCode: '7',
+    operatorKey: 'bsnl',
+  },
+  {
+    id: 6,
+    category: 'Dth',
+    providerDetails: 'Airtel Digital Tv',
+    providerCode: '11',
+    operatorKey: 'airteldth',
+  },
+  {
+    id: 7,
+    category: 'Dth',
+    providerDetails: 'Dish Tv',
+    providerCode: '12',
+    operatorKey: 'dishtv',
+  },
+  {
+    id: 8,
+    category: 'Dth',
+    providerDetails: 'Sun Direct',
+    providerCode: '13',
+    operatorKey: 'sundirect',
+  },
+  {
+    id: 9,
+    category: 'Dth',
+    providerDetails: 'Tata Sky',
+    providerCode: '14',
+    operatorKey: 'tataplay',
+  },
+  {
+    id: 10,
+    category: 'Dth',
+    providerDetails: 'Videocon D2h',
+    providerCode: '15',
+    operatorKey: 'd2h',
+  },
+];
 
 export interface RechargePlan {
   id: string;
@@ -48,6 +131,7 @@ export interface DthOperator {
   id: 'tataplay' | 'airteldth' | 'dishtv' | 'sundirect' | 'd2h';
   name: string;
   shortName: string;
+  saralProviderCode: string;
   accentColor: string;
   prefixHint: string;
   sampleCustomerId: string;
@@ -107,6 +191,7 @@ export const TELECOM_OPERATORS: TelecomOperator[] = [
     name: 'Reliance Jio',
     brandTitle: 'Jio',
     shortCode: 'JIO',
+    saralProviderCode: '8',
     accentColor: '#0F52BA',
     badgeBg: 'from-blue-600 to-blue-800',
     retailerCommissionPct: 2.6,
@@ -114,9 +199,10 @@ export const TELECOM_OPERATORS: TelecomOperator[] = [
   },
   {
     id: 'airtel',
-    name: 'Airtel Prepaid',
+    name: 'Airtel',
     brandTitle: 'airtel',
     shortCode: 'AIR',
+    saralProviderCode: '35',
     accentColor: '#DC2626',
     badgeBg: 'from-red-600 to-rose-700',
     retailerCommissionPct: 2.4,
@@ -124,9 +210,10 @@ export const TELECOM_OPERATORS: TelecomOperator[] = [
   },
   {
     id: 'vi',
-    name: 'Vi (Vodafone Idea)',
+    name: 'VI (Vodafone Idea)',
     brandTitle: 'Vi',
     shortCode: 'VI',
+    saralProviderCode: '10',
     accentColor: '#D97706',
     badgeBg: 'from-red-600 to-amber-500',
     retailerCommissionPct: 3.1,
@@ -134,9 +221,11 @@ export const TELECOM_OPERATORS: TelecomOperator[] = [
   },
   {
     id: 'bsnl',
-    name: 'BSNL Mobile',
+    name: 'Bsnl - Top Up / Special',
     brandTitle: 'BSNL',
     shortCode: 'BSNL',
+    saralProviderCode: '7',
+    saralSpecialProviderCode: '6',
     accentColor: '#0284C7',
     badgeBg: 'from-sky-600 to-blue-700',
     retailerCommissionPct: 4.0,
@@ -183,6 +272,20 @@ export function detectOperatorByMobile(mobile: string): {
   }
   const prefix2 = clean.slice(0, 2);
   const prefix3 = clean.slice(0, 3);
+  const prefix4 = clean.slice(0, 4);
+
+  if (
+    ['9101', '9127', '9365', '9395', '6000', '6001', '6002', '6003', '6900', '6901'].includes(
+      prefix4
+    )
+  ) {
+    return {
+      operatorId: 'jio',
+      operatorName: 'Reliance Jio',
+      circle: 'Assam & North East',
+      isMnpVerified: clean.length === 10,
+    };
+  }
 
   if (['981', '987', '991', '989', '971', '880', '813', '995'].includes(prefix3)) {
     return {
@@ -817,8 +920,9 @@ export const MOBILE_RECHARGE_PLANS: RechargePlan[] = [
 export const DTH_OPERATORS: DthOperator[] = [
   {
     id: 'tataplay',
-    name: 'Tata Play',
-    shortName: 'TATA PLAY',
+    name: 'Tata Sky (Tata Play)',
+    shortName: 'TATA SKY',
+    saralProviderCode: '14',
     accentColor: '#E11D48',
     prefixHint: '10-digit Subscriber ID starting with 1-9',
     sampleCustomerId: '1234567890',
@@ -854,8 +958,9 @@ export const DTH_OPERATORS: DthOperator[] = [
   },
   {
     id: 'airteldth',
-    name: 'Airtel Digital TV',
+    name: 'Airtel Digital Tv',
     shortName: 'airtel digital TV',
+    saralProviderCode: '11',
     accentColor: '#DC2626',
     prefixHint: '10-digit Customer ID starting with 3',
     sampleCustomerId: '3048291042',
@@ -882,8 +987,9 @@ export const DTH_OPERATORS: DthOperator[] = [
   },
   {
     id: 'dishtv',
-    name: 'Dish TV',
+    name: 'Dish Tv',
     shortName: 'dishtv',
+    saralProviderCode: '12',
     accentColor: '#EA580C',
     prefixHint: '11-digit Viewing Card (VC) Number',
     sampleCustomerId: '01549201842',
@@ -912,6 +1018,7 @@ export const DTH_OPERATORS: DthOperator[] = [
     id: 'sundirect',
     name: 'Sun Direct',
     shortName: 'SUN DIRECT',
+    saralProviderCode: '13',
     accentColor: '#D97706',
     prefixHint: '11-digit Smart Card Number',
     sampleCustomerId: '70419284011',
@@ -938,8 +1045,9 @@ export const DTH_OPERATORS: DthOperator[] = [
   },
   {
     id: 'd2h',
-    name: 'd2h',
-    shortName: 'd2h',
+    name: 'Videocon D2h',
+    shortName: 'Videocon D2h',
+    saralProviderCode: '15',
     accentColor: '#7C3AED',
     prefixHint: '9 to 11 digit Customer ID',
     sampleCustomerId: '501928471',
@@ -1635,7 +1743,7 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Prepare assets, scaffold com.recharge.expresdev, fix MainActivity & AndroidManifest.xml
+      - name: Scaffold com.recharge.expresdev, MainActivity.kt, AndroidManifest.xml & Splash Drawables
         run: |
           mkdir -p assets/images
           touch assets/images/.gitkeep
@@ -1647,15 +1755,17 @@ jobs:
             printf '\\nclass MyApp extends RechargeExpresApp {\\n  const MyApp({super.key});\\n}\\n' >> lib/main.dart
           fi
           rm -rf test
+          find android/app/src/main -name "MainActivity.kt" -delete || true
+          find android/app/src/main -name "MainActivity.java" -delete || true
           mkdir -p android/app/src/main/kotlin/com/recharge/expresdev
-          cat << 'EOF' > android/app/src/main/kotlin/com/recharge/expresdev/MainActivity.kt
+          cat << 'EOF' | sed 's/^          //' > android/app/src/main/kotlin/com/recharge/expresdev/MainActivity.kt
           package com.recharge.expresdev
 
           import io.flutter.embedding.android.FlutterActivity
 
           class MainActivity : FlutterActivity()
           EOF
-          cat << 'EOF' > android/app/src/main/AndroidManifest.xml
+          cat << 'EOF' | sed 's/^          //' > android/app/src/main/AndroidManifest.xml
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -1668,7 +1778,7 @@ jobs:
                   android:usesCleartextTraffic="true"
                   android:enableOnBackInvokedCallback="true">
                   <activity
-                      android:name="com.recharge.expresdev.MainActivity"
+                      android:name=".MainActivity"
                       android:exported="true"
                       android:launchMode="singleTop"
                       android:taskAffinity=""
@@ -1695,6 +1805,23 @@ jobs:
               </application>
           </manifest>
           EOF
+          mkdir -p android/app/src/main/res/drawable android/app/src/main/res/drawable-v21
+          cat << 'EOF' | sed 's/^          //' > android/app/src/main/res/drawable/launch_background.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item>
+                  <shape android:shape="rectangle">
+                      <gradient
+                          android:angle="135"
+                          android:startColor="#0A2E6E"
+                          android:centerColor="#1D4ED8"
+                          android:endColor="#4C1D95"
+                          android:type="linear" />
+                  </shape>
+              </item>
+          </layer-list>
+          EOF
+          cp android/app/src/main/res/drawable/launch_background.xml android/app/src/main/res/drawable-v21/launch_background.xml
           keytool -genkeypair -v \\
             -keystore android/app/release-keystore.jks \\
             -keyalg RSA -keysize 2048 -validity 10000 \\
@@ -1702,13 +1829,13 @@ jobs:
             -storepass RechargeExpres2026 \\
             -keypass RechargeExpres2026 \\
             -dname "CN=Recharge Expres, OU=Mobile, O=SANJIT BADYAKAR, L=Kolkata, ST=West Bengal, C=IN"
-          cat << 'EOF' > android/key.properties
+          cat << 'EOF' | sed 's/^          //' > android/key.properties
           storePassword=RechargeExpres2026
           keyPassword=RechargeExpres2026
           keyAlias=recharge_expres_key
           storeFile=release-keystore.jks
           EOF
-          cat << 'EOF' > android/gradle.properties
+          cat << 'EOF' | sed 's/^          //' > android/gradle.properties
           org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=2G -XX:+HeapDumpOnOutOfMemoryError
           android.useAndroidX=true
           android.enableJetifier=true
@@ -1723,7 +1850,7 @@ jobs:
           if [ -f "android/gradle/wrapper/gradle-wrapper.properties" ]; then
             sed -i -E 's#gradle-[0-9.]+-all\\.zip#gradle-8.4-all.zip#g' android/gradle/wrapper/gradle-wrapper.properties
           fi
-          cat << 'EOF' > android/app/build.gradle
+          cat << 'EOF' | sed 's/^          //' > android/app/build.gradle
           plugins {
               id "com.android.application"
               id "kotlin-android"
@@ -1758,8 +1885,8 @@ jobs:
                   applicationId = "com.recharge.expresdev"
                   minSdk = 21
                   targetSdk = 34
-                  versionCode = 25
-                  versionName = "2.5.0"
+                  versionCode = 26
+                  versionName = "2.6.0"
                   multiDexEnabled = true
               }
 
@@ -1798,8 +1925,10 @@ jobs:
           }
           EOF
 
-      - name: Install Flutter dependencies
-        run: flutter pub get
+      - name: Clean & Install Flutter dependencies
+        run: |
+          flutter clean
+          flutter pub get
 
       - name: Run Dart static analysis on lib
         run: |
@@ -1810,18 +1939,18 @@ jobs:
         run: |
           mkdir -p dist_apks
           flutter build apk --release --no-shrink
-          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/INSTALL-THIS-RechargeExpres-v2.5.0-universal.apk
-          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/RechargeExpres-v2.5.0-universal-release.apk
+          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/INSTALL-THIS-RechargeExpres-v2.6.0-universal.apk
+          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/RechargeExpres-v2.6.0-universal-release.apk
           flutter build apk --release --split-per-abi --no-shrink
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist_apks/RechargeExpres-v2.5.0-arm64-v8a.apk
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist_apks/RechargeExpres-v2.5.0-armeabi-v7a.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist_apks/RechargeExpres-v2.6.0-arm64-v8a.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist_apks/RechargeExpres-v2.6.0-armeabi-v7a.apk
           ls -lh dist_apks/*.apk
 
       - name: Upload Universal APK Artifact (Recommended for Direct Phone Install)
         uses: actions/upload-artifact@v4
         with:
           name: INSTALL-THIS-RechargeExpres-Universal-APK
-          path: flutter_app/dist_apks/INSTALL-THIS-RechargeExpres-v2.5.0-universal.apk
+          path: flutter_app/dist_apks/INSTALL-THIS-RechargeExpres-v2.6.0-universal.apk
           if-no-files-found: error
           retention-days: 30
 

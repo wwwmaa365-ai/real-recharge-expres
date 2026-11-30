@@ -564,6 +564,147 @@
         }
       },
       "required": ["requestId", "userId", "userDisplayName", "targetWallet", "merchantMid", "merchantName", "merchantUpiId", "amount", "utrNumber", "verificationMode", "status", "remarks", "createdAt"]
+    },
+    "RechargeTransaction": {
+      "title": "RechargeTransaction",
+      "description": "Permanent Saral Recharge API transaction record saved before API dispatch and updated with final status and refund tracking",
+      "type": "object",
+      "properties": {
+        "transactionId": {
+          "type": "string",
+          "description": "Unique Recharge Expres transaction ID (request_order_id)",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mobileNumber": {
+          "type": "string",
+          "description": "Target mobile number, DTH subscriber ID, or utility account number",
+          "maxLength": 60
+        },
+        "operatorName": {
+          "type": "string",
+          "description": "Telecom, DTH, or utility operator name",
+          "maxLength": 80
+        },
+        "serviceCategory": {
+          "type": "string",
+          "description": "Recharge or bill payment category",
+          "maxLength": 32
+        },
+        "amount": {
+          "type": "number",
+          "description": "Recharge amount in INR"
+        },
+        "commission": {
+          "type": "number",
+          "description": "Commission or cashback earned in INR"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "description": "Payment method used",
+          "enum": ["Wallet", "PhonePe", "Paytm", "UPI"]
+        },
+        "apiTransactionId": {
+          "type": "string",
+          "description": "Saral Recharge company order_id",
+          "maxLength": 80
+        },
+        "operatorRefId": {
+          "type": "string",
+          "description": "Telecom operator reference ID returned by Saral API",
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "description": "Live verified recharge lifecycle status",
+          "enum": ["PENDING", "SUCCESS", "FAILED"]
+        },
+        "failureReason": {
+          "type": "string",
+          "description": "Actual failure or pending remark returned by Saral API",
+          "maxLength": 300
+        },
+        "refundStatus": {
+          "type": "string",
+          "description": "Atomic wallet refund state",
+          "enum": ["none", "refunded", "not_applicable"]
+        },
+        "refundTransactionId": {
+          "type": "string",
+          "description": "Unique refund ledger reference ID when refunded",
+          "maxLength": 64
+        },
+        "rawApiResponse": {
+          "type": "string",
+          "description": "Sanitized JSON string of Saral API response excluding secrets",
+          "maxLength": 2500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last status update server timestamp"
+        }
+      },
+      "required": ["transactionId", "userId", "mobileNumber", "operatorName", "serviceCategory", "amount", "commission", "paymentMethod", "apiTransactionId", "operatorRefId", "status", "failureReason", "refundStatus", "refundTransactionId", "rawApiResponse", "createdAt", "updatedAt"]
+    },
+    "WalletLedgerRecord": {
+      "title": "WalletLedgerRecord",
+      "description": "Append-only atomic wallet debit, refund, and commission ledger record",
+      "type": "object",
+      "properties": {
+        "entryId": {
+          "type": "string",
+          "description": "Unique wallet ledger entry ID",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "transactionId": {
+          "type": "string",
+          "description": "Linked recharge transaction ID",
+          "maxLength": 64
+        },
+        "entryType": {
+          "type": "string",
+          "description": "Ledger movement direction/type",
+          "enum": ["DEBIT", "REFUND", "COMMISSION", "CREDIT"]
+        },
+        "amount": {
+          "type": "number",
+          "description": "Movement amount in INR"
+        },
+        "balanceAfter": {
+          "type": "number",
+          "description": "Wallet balance after entry"
+        },
+        "remarks": {
+          "type": "string",
+          "description": "Ledger audit note",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp"
+        }
+      },
+      "required": ["entryId", "userId", "transactionId", "entryType", "amount", "balanceAfter", "remarks", "createdAt"]
     }
   },
   "firestore": {
@@ -574,6 +715,14 @@
     "/transactions/{transactionId}": {
       "schema": { "$ref": "#/entities/TransactionRecord" },
       "description": "Immutable recharge, bill payment, and wallet ledger transactions"
+    },
+    "/recharge_transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/RechargeTransaction" },
+      "description": "Permanent Saral Recharge API transactions saved before API call and updated with final status and idempotent refund state"
+    },
+    "/wallet_ledger/{entryId}": {
+      "schema": { "$ref": "#/entities/WalletLedgerRecord" },
+      "description": "Append-only atomic wallet debit, refund, and commission ledger entries"
     },
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/NotificationItem" },

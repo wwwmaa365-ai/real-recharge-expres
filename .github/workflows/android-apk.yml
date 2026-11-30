@@ -15,6 +15,11 @@ on:
         options:
           - release
           - debug
+      backend_url:
+        description: 'Live Recharge Expres Backend URL'
+        required: false
+        default: 'https://ais-pre-izl5juzittrueykhqnofao-662502369012.asia-east1.run.app'
+        type: string
 
 permissions:
   contents: write
@@ -44,7 +49,7 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Prepare assets, scaffold com.recharge.expresdev, fix MainActivity & AndroidManifest.xml
+      - name: Scaffold com.recharge.expresdev, MainActivity.kt, AndroidManifest.xml & Splash Drawables
         run: |
           mkdir -p assets/images
           touch assets/images/.gitkeep
@@ -57,9 +62,11 @@ jobs:
           fi
           rm -rf test
 
-          # 1. Explicitly create MainActivity.kt in package com.recharge.expresdev (prevents ClassNotFoundException on startup)
+          # 1. Remove any stray MainActivity.kt generated under recharge_expres and create com.recharge.expresdev.MainActivity
+          find android/app/src/main -name "MainActivity.kt" -delete || true
+          find android/app/src/main -name "MainActivity.java" -delete || true
           mkdir -p android/app/src/main/kotlin/com/recharge/expresdev
-          cat << 'EOF' > android/app/src/main/kotlin/com/recharge/expresdev/MainActivity.kt
+          cat << 'EOF' | sed 's/^          //' > android/app/src/main/kotlin/com/recharge/expresdev/MainActivity.kt
           package com.recharge.expresdev
 
           import io.flutter.embedding.android.FlutterActivity
@@ -67,8 +74,8 @@ jobs:
           class MainActivity : FlutterActivity()
           EOF
 
-          # 2. Write complete, well-formed AndroidManifest.xml (prevents malformed <manifest> tag & disables Impeller GPU crash)
-          cat << 'EOF' > android/app/src/main/AndroidManifest.xml
+          # 2. Write unindented, valid AndroidManifest.xml referencing .MainActivity & disabling Impeller crash
+          cat << 'EOF' | sed 's/^          //' > android/app/src/main/AndroidManifest.xml
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -81,7 +88,7 @@ jobs:
                   android:usesCleartextTraffic="true"
                   android:enableOnBackInvokedCallback="true">
                   <activity
-                      android:name="com.recharge.expresdev.MainActivity"
+                      android:name=".MainActivity"
                       android:exported="true"
                       android:launchMode="singleTop"
                       android:taskAffinity=""
@@ -115,7 +122,26 @@ jobs:
           </manifest>
           EOF
 
-          # 3. Generate Production Release JKS Keystore (V1+V2+V3+V4 signed)
+          # 3. Write Native Splash Screen drawables (launch_background.xml)
+          mkdir -p android/app/src/main/res/drawable android/app/src/main/res/drawable-v21
+          cat << 'EOF' | sed 's/^          //' > android/app/src/main/res/drawable/launch_background.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item>
+                  <shape android:shape="rectangle">
+                      <gradient
+                          android:angle="135"
+                          android:startColor="#0A2E6E"
+                          android:centerColor="#1D4ED8"
+                          android:endColor="#4C1D95"
+                          android:type="linear" />
+                  </shape>
+              </item>
+          </layer-list>
+          EOF
+          cp android/app/src/main/res/drawable/launch_background.xml android/app/src/main/res/drawable-v21/launch_background.xml
+
+          # 4. Generate Production Release JKS Keystore (V1+V2+V3+V4 signed)
           keytool -genkeypair -v \
             -keystore android/app/release-keystore.jks \
             -keyalg RSA -keysize 2048 -validity 10000 \
@@ -124,21 +150,21 @@ jobs:
             -keypass RechargeExpres2026 \
             -dname "CN=Recharge Expres, OU=Mobile, O=SANJIT BADYAKAR, L=Kolkata, ST=West Bengal, C=IN"
 
-          cat << 'EOF' > android/key.properties
+          cat << 'EOF' | sed 's/^          //' > android/key.properties
           storePassword=RechargeExpres2026
           keyPassword=RechargeExpres2026
           keyAlias=recharge_expres_key
           storeFile=release-keystore.jks
           EOF
 
-          # 4. Configure android/gradle.properties for non-OOM headless CI & AndroidX
-          cat << 'EOF' > android/gradle.properties
+          # 5. Configure android/gradle.properties (strictly unindented so Gradle keys parse cleanly)
+          cat << 'EOF' | sed 's/^          //' > android/gradle.properties
           org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=2G -XX:+HeapDumpOnOutOfMemoryError
           android.useAndroidX=true
           android.enableJetifier=true
           EOF
 
-          # 5. Upgrade Kotlin to 1.9.24 and AGP to 8.3.2 in android/settings.gradle
+          # 6. Upgrade Kotlin to 1.9.24 and AGP to 8.3.2 in android/settings.gradle
           if [ -f "android/settings.gradle" ]; then
             sed -i -E 's/id "org\.jetbrains\.kotlin\.android" version "[^"]+"/id "org.jetbrains.kotlin.android" version "1.9.24"/g' android/settings.gradle
             sed -i -E 's/id "com\.android\.application" version "[^"]+"/id "com.android.application" version "8.3.2"/g' android/settings.gradle
@@ -147,11 +173,11 @@ jobs:
             sed -i -E "s/ext\.kotlin_version = '[^']+'/ext.kotlin_version = '1.9.24'/g" android/build.gradle
           fi
           if [ -f "android/gradle/wrapper/gradle-wrapper.properties" ]; then
-            sed -i -E 's#gradle-[0-9.]+-all\.zip#gradle-8.4-all.zip#g' android/gradle/wrapper/gradle-wrapper.properties
+            sed -i -E 's#gradle-[0-9.]+-(all|bin)\.zip#gradle-8.4-all.zip#g' android/gradle/wrapper/gradle-wrapper.properties
           fi
 
-          # 6. Write android/app/build.gradle with package com.recharge.expresdev
-          cat << 'EOF' > android/app/build.gradle
+          # 7. Write android/app/build.gradle with package com.recharge.expresdev
+          cat << 'EOF' | sed 's/^          //' > android/app/build.gradle
           plugins {
               id "com.android.application"
               id "kotlin-android"
@@ -186,8 +212,8 @@ jobs:
                   applicationId = "com.recharge.expresdev"
                   minSdk = 21
                   targetSdk = 34
-                  versionCode = 25
-                  versionName = "2.5.0"
+                  versionCode = 27
+                  versionName = "2.7.0"
                   multiDexEnabled = true
               }
 
@@ -226,8 +252,10 @@ jobs:
           }
           EOF
 
-      - name: Install Flutter dependencies
-        run: flutter pub get
+      - name: Clean & Install Flutter dependencies
+        run: |
+          flutter clean
+          flutter pub get
 
       - name: Run Dart static analysis on lib
         run: |
@@ -235,23 +263,25 @@ jobs:
           flutter analyze lib --no-fatal-infos --no-fatal-warnings
 
       - name: Build Universal & ABI-Split Android Release APKs (com.recharge.expresdev)
+        env:
+          BACKEND_URL: ${{ inputs.backend_url || 'https://ais-pre-izl5juzittrueykhqnofao-662502369012.asia-east1.run.app' }}
         run: |
           mkdir -p dist_apks
           # 1. Build Universal Release APK FIRST (works on ALL Android phones: 64-bit & 32-bit)
-          flutter build apk --release --no-shrink
-          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/INSTALL-THIS-RechargeExpres-v2.5.0-universal.apk
-          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/RechargeExpres-v2.5.0-universal-release.apk
+          flutter build apk --release --no-shrink --dart-define=BACKEND_BASE_URL="$BACKEND_URL"
+          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/INSTALL-THIS-RechargeExpres-v2.7.0-universal.apk
+          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/RechargeExpres-v2.7.0-universal-release.apk
           # 2. Build ABI-Split Release APKs (arm64-v8a & armeabi-v7a)
-          flutter build apk --release --split-per-abi --no-shrink
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist_apks/RechargeExpres-v2.5.0-arm64-v8a.apk
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist_apks/RechargeExpres-v2.5.0-armeabi-v7a.apk
+          flutter build apk --release --split-per-abi --no-shrink --dart-define=BACKEND_BASE_URL="$BACKEND_URL"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist_apks/RechargeExpres-v2.7.0-arm64-v8a.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist_apks/RechargeExpres-v2.7.0-armeabi-v7a.apk
           ls -lh dist_apks/*.apk
 
       - name: Upload Universal APK Artifact (Recommended for Direct Phone Install)
         uses: actions/upload-artifact@v4
         with:
           name: INSTALL-THIS-RechargeExpres-Universal-APK
-          path: flutter_app/dist_apks/INSTALL-THIS-RechargeExpres-v2.5.0-universal.apk
+          path: flutter_app/dist_apks/INSTALL-THIS-RechargeExpres-v2.7.0-universal.apk
           if-no-files-found: error
           retention-days: 30
 

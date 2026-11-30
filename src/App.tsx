@@ -125,6 +125,8 @@ import {
   CelebrationAndVoiceOverlay,
   UserSoundAndVoiceSettingsCard,
   ActiveRechargeSuccessCelebration,
+  ActiveRechargeFailedStatus,
+  ActiveRechargePendingStatus,
   ActiveWalletCreditCelebration,
 } from './components/CelebrationAndVoiceOverlay.tsx';
 import {
@@ -134,10 +136,17 @@ import {
   hasEventBeenAnnounced,
   markEventAsAnnounced,
   playRechargeSuccessSound,
+  playRechargeFailedSound,
+  playRechargePendingSound,
   announceWalletCreditVoice,
   stopAllVoiceAnnouncements,
 } from './lib/celebrationSoundAndVoice.ts';
 import { SaralRechargeApiConsole } from './components/SaralRechargeApiConsole.tsx';
+import {
+  TransactionHistoryPanel,
+  AdminRechargeMetricsPanel,
+  UnifiedRechargeTransaction,
+} from './components/TransactionHistoryPanel.tsx';
 
 const DESIGN_MOCKUP_6SCREENS =
   '/assets/aistudio/file_00000000cfd88211a6032f9c754c2d4f_aa587d05.png';
@@ -189,9 +198,11 @@ interface UserProfileData {
 
 interface TransactionItem {
   id: string;
+  transactionId?: string;
   userId: string;
   txnRef: string;
   saralCompanyOrderId?: string;
+  apiTransactionId?: string;
   saralProviderId?: string;
   category: ServiceCategory;
   operatorName: string;
@@ -204,9 +215,22 @@ interface TransactionItem {
   ledgerType: 'debit' | 'credit';
   paymentMethod: 'Wallet' | 'PhonePe' | 'Paytm' | 'UPI';
   status: 'success' | 'pending' | 'failed' | 'refunded';
+  canonicalStatus?: 'SUCCESS' | 'FAILED' | 'PENDING';
   operatorRefId?: string;
+  failureReason?: string;
+  refundStatus?: 'none' | 'refunded' | 'not_applicable';
+  refundTransactionId?: string;
+  rawApiResponse?: Record<string, unknown> | string | null;
+  statusHistory?: {
+    status: string;
+    source: string;
+    reason: string;
+    timestamp: string;
+  }[];
   apiMode?: 'LIVE_API' | 'DEMO_MODE';
   createdAt?: Timestamp;
+  createdAtIso?: string;
+  updatedAtIso?: string;
   dateLabel?: string;
 }
 
@@ -265,6 +289,7 @@ interface PendingFinalConfirmationPayload {
   serviceCategory: ServiceCategory;
   operatorId: string;
   operatorName: string;
+  providerId?: string;
   targetIdentifier: string;
   targetLabel: string;
   customerName?: string;
@@ -703,6 +728,7 @@ export default function App() {
   const [selectedOperator, setSelectedOperator] = useState<
     'airtel' | 'jio' | 'vi' | 'bsnl'
   >('jio');
+  const [bsnlProviderCode, setBsnlProviderCode] = useState<'7' | '6'>('7');
   const [selectedCircle, setSelectedCircle] = useState<string>('West Bengal');
   const [planCategory, setPlanCategory] =
     useState<RofferPlanCategory>('popular');
@@ -728,6 +754,11 @@ export default function App() {
   const [pendingConfirmation, setPendingConfirmation] =
     useState<PendingFinalConfirmationPayload | null>(null);
   const [simulatePendingMode] = useState<boolean>(false);
+  const [copiedBannerIp, setCopiedBannerIp] = useState<boolean>(false);
+  const [verifyingSaralIp, setVerifyingSaralIp] = useState<boolean>(false);
+  const [saralOtpStep, setSaralOtpStep] = useState<'idle' | 'sent'>('idle');
+  const [saralOtpInput, setSaralOtpInput] = useState<string>('');
+  const [saralOtpLoading, setSaralOtpLoading] = useState<boolean>(false);
 
   // DTH Recharge State
   const [dthOperatorId, setDthOperatorId] = useState<
@@ -816,8 +847,23 @@ export default function App() {
     useState<CelebrationPreferences>(() => loadCelebrationPreferences());
   const [activeRechargeCelebration, setActiveRechargeCelebration] =
     useState<ActiveRechargeSuccessCelebration | null>(null);
+  const [activeRechargeFailed, setActiveRechargeFailed] =
+    useState<ActiveRechargeFailedStatus | null>(null);
+  const [activeRechargePending, setActiveRechargePending] =
+    useState<ActiveRechargePendingStatus | null>(null);
   const [activeWalletCreditCelebration, setActiveWalletCreditCelebration] =
     useState<ActiveWalletCreditCelebration | null>(null);
+  const [firestoreTransactions, setFirestoreTransactions] = useState<
+    UnifiedRechargeTransaction[]
+  >([]);
+  const [isRefreshingHistory, setIsRefreshingHistory] =
+    useState<boolean>(false);
+
+  const isAuthorizedAdmin =
+    Boolean(
+      firebaseUser?.email &&
+        firebaseUser.email.toLowerCase() === 'www.maa365@gmail.com'
+    ) || profile.role === 'admin';
 
   const handleUpdateCelebrationPrefs = useCallback(
     (next: CelebrationPreferences) => {
@@ -878,6 +924,8 @@ export default function App() {
             })
           : new Date().toLocaleString('en-IN');
 
+        setActiveRechargePending(null);
+        setActiveRechargeFailed(null);
         setActiveRechargeCelebration({
           eventId: evt.eventId,
           txnRef: evt.txnRef,
@@ -898,6 +946,107 @@ export default function App() {
       }
     },
     [celebrationPrefs, profile.displayName]
+  );
+
+  /**
+   * Triggers the Red Failed Animation & Distinct Failure Sound when Saral confirms FAILED.
+   */
+  const triggerVerifiedRechargeFailedStatus = useCallback(
+    (evt: {
+      eventId: string;
+      txnRef: string;
+      apiTransactionId?: string;
+      serviceCategory: string;
+      operatorName: string;
+      targetIdentifier: string;
+      amount: number;
+      failureReason: string;
+      refundStatus?: 'none' | 'refunded' | 'not_applicable';
+      refundTransactionId?: string;
+      refundAmount?: number;
+      updatedWalletBalance?: number;
+      timestamp?: string;
+    }) => {
+      if (!evt || !evt.txnRef) return;
+      playRechargeFailedSound(celebrationPrefs);
+      const formattedTime = evt.timestamp
+        ? new Date(evt.timestamp).toLocaleString('en-IN', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })
+        : new Date().toLocaleString('en-IN');
+
+      setActiveRechargePending(null);
+      setActiveRechargeCelebration(null);
+      setActiveRechargeFailed({
+        eventId: evt.eventId || `EVT_RCH_FAILED_${evt.txnRef}`,
+        txnRef: evt.txnRef,
+        apiTransactionId: evt.apiTransactionId,
+        serviceCategory: evt.serviceCategory,
+        operatorName: evt.operatorName,
+        targetIdentifier: evt.targetIdentifier,
+        amount: Number(evt.amount),
+        failureReason: evt.failureReason || 'Recharge failed at operator switch.',
+        refundStatus: evt.refundStatus || 'none',
+        refundTransactionId: evt.refundTransactionId,
+        refundAmount: evt.refundAmount,
+        updatedWalletBalance: evt.updatedWalletBalance,
+        timestamp: formattedTime,
+      });
+    },
+    [celebrationPrefs]
+  );
+
+  /**
+   * Triggers the Orange Pending Animation & Pending Chime with automatic live status polling.
+   */
+  const triggerVerifiedRechargePendingStatus = useCallback(
+    (evt: {
+      eventId: string;
+      txnRef: string;
+      apiTransactionId?: string;
+      serviceCategory: string;
+      operatorName: string;
+      targetIdentifier: string;
+      amount: number;
+      pendingReason: string;
+      updatedWalletBalance?: number;
+      timestamp?: string;
+    }) => {
+      if (!evt || !evt.txnRef) return;
+      playRechargePendingSound(celebrationPrefs);
+      const formattedTime = evt.timestamp
+        ? new Date(evt.timestamp).toLocaleString('en-IN', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })
+        : new Date().toLocaleString('en-IN');
+
+      setActiveRechargeFailed(null);
+      setActiveRechargeCelebration(null);
+      setActiveRechargePending({
+        eventId: evt.eventId || `EVT_RCH_PENDING_${evt.txnRef}`,
+        txnRef: evt.txnRef,
+        apiTransactionId: evt.apiTransactionId,
+        serviceCategory: evt.serviceCategory,
+        operatorName: evt.operatorName,
+        targetIdentifier: evt.targetIdentifier,
+        amount: Number(evt.amount),
+        pendingReason:
+          evt.pendingReason || 'Awaiting operator switch confirmation.',
+        updatedWalletBalance: evt.updatedWalletBalance,
+        timestamp: formattedTime,
+      });
+    },
+    [celebrationPrefs]
   );
 
   /**
@@ -954,116 +1103,165 @@ export default function App() {
     [celebrationPrefs, profile.displayName]
   );
 
-  // Fetch Gateway, Orders & Runtime Admin Config from Backend
-  const fetchGatewayState = useCallback(async (uid: string) => {
-    try {
-      const [cfgRes, ordRes, sysRes] = await Promise.all([
-        fetch('/api/paytm/config'),
-        fetch(`/api/paytm/orders?customerId=${encodeURIComponent(uid)}`),
-        fetch('/api/system/config'),
-      ]);
+  // Fetch Gateway, Orders, User-Scoped Transactions & Runtime Config from Backend
+  const fetchGatewayState = useCallback(
+    async (uid: string) => {
+      try {
+        const authHeaders: Record<string, string> =
+          firebaseUser?.email?.toLowerCase() === 'www.maa365@gmail.com'
+            ? { 'x-admin-email': firebaseUser.email }
+            : {};
 
-      if (cfgRes.ok) {
-        const cfgJson = (await cfgRes.json()) as PaytmPublicGatewayConfig;
-        setGatewayConfig(cfgJson);
+        const [cfgRes, ordRes, sysRes, txnRes] = await Promise.all([
+          fetch('/api/paytm/config'),
+          fetch(`/api/paytm/orders?customerId=${encodeURIComponent(uid)}`),
+          fetch('/api/system/config', { headers: authHeaders }),
+          fetch(`/api/transactions?userId=${encodeURIComponent(uid)}`, {
+            headers: authHeaders,
+          }),
+        ]);
+
+        if (cfgRes.ok) {
+          const cfgJson = (await cfgRes.json()) as PaytmPublicGatewayConfig;
+          setGatewayConfig(cfgJson);
+        }
+
+        if (ordRes.ok) {
+          const ordJson = (await ordRes.json()) as {
+            orders: PaytmOrderItem[];
+            webhookLogs: PaytmWebhookLogItem[];
+            refunds: PaytmRefundItem[];
+            customerWalletBalance: number;
+            mainBusinessWalletBalance: number;
+          };
+          setPaytmOrders(ordJson.orders || []);
+          setWebhookLogs(ordJson.webhookLogs || []);
+          setRefundRecords(ordJson.refunds || []);
+
+          if (typeof ordJson.customerWalletBalance === 'number') {
+            setProfile((prev) => ({
+              ...prev,
+              walletBalance: ordJson.customerWalletBalance,
+            }));
+          }
+          if (typeof ordJson.mainBusinessWalletBalance === 'number') {
+            setMainWallet((prev) => ({
+              ...prev,
+              availableBusinessBalance: ordJson.mainBusinessWalletBalance,
+            }));
+          }
+
+          setActivePendingOrder((prev) => {
+            if (!prev) return null;
+            const updated = (ordJson.orders || []).find(
+              (o) => o.orderId === prev.orderId
+            );
+            return updated || prev;
+          });
+        }
+
+        if (sysRes.ok) {
+          const sysJson = (await sysRes.json()) as {
+            success: boolean;
+            config: RuntimeAdminSystemConfig;
+          };
+          if (sysJson.config) {
+            setAdminSystemConfig(sysJson.config);
+          }
+        }
+
+        if (txnRes.ok) {
+          const txnJson = (await txnRes.json()) as {
+            success: boolean;
+            transactions?: {
+              transactionId?: string;
+              txnRef: string;
+              saralCompanyOrderId?: string;
+              apiTransactionId?: string;
+              saralProviderId?: string;
+              saralCommission?: number;
+              commission?: number;
+              userId: string;
+              serviceCategory: string;
+              operatorName: string;
+              targetIdentifier: string;
+              mobileNumber?: string;
+              circle: string;
+              planDescription: string;
+              amount: number;
+              cashbackAmount: number;
+              paymentMethod?: 'Wallet' | 'PhonePe' | 'Paytm' | 'UPI';
+              status: 'success' | 'pending' | 'failed' | 'refunded';
+              canonicalStatus?: 'SUCCESS' | 'FAILED' | 'PENDING';
+              operatorRefId: string;
+              failureReason?: string;
+              refundStatus?: 'none' | 'refunded' | 'not_applicable';
+              refundTransactionId?: string;
+              rawApiResponse?: Record<string, unknown> | null;
+              statusHistory?: {
+                status: string;
+                source: string;
+                reason: string;
+                timestamp: string;
+              }[];
+              apiMode: 'LIVE_API' | 'DEMO_MODE';
+              createdAt: string;
+              updatedAt?: string;
+            }[];
+            walletBalance?: number;
+          };
+          if (Array.isArray(txnJson.transactions)) {
+            const mappedTxns: TransactionItem[] = txnJson.transactions.map(
+              (st, i) => ({
+                id: `srv_${st.transactionId || st.txnRef}_${i}`,
+                transactionId: st.transactionId || st.txnRef,
+                userId: st.userId,
+                txnRef: st.txnRef,
+                saralCompanyOrderId:
+                  st.saralCompanyOrderId || st.apiTransactionId,
+                apiTransactionId: st.apiTransactionId || st.saralCompanyOrderId,
+                saralProviderId: st.saralProviderId,
+                category: (st.serviceCategory as ServiceCategory) || 'mobile',
+                operatorName: st.operatorName,
+                targetIdentifier: st.mobileNumber || st.targetIdentifier,
+                circle: st.circle,
+                planDescription: st.planDescription,
+                amount: st.amount,
+                commissionAmount:
+                  st.commission ??
+                  st.saralCommission ??
+                  st.cashbackAmount ??
+                  0,
+                cashbackAmount: st.cashbackAmount,
+                ledgerType: 'debit',
+                paymentMethod: st.paymentMethod || 'Wallet',
+                status: st.status,
+                canonicalStatus: st.canonicalStatus,
+                operatorRefId: st.operatorRefId,
+                failureReason: st.failureReason,
+                refundStatus: st.refundStatus,
+                refundTransactionId: st.refundTransactionId,
+                rawApiResponse: st.rawApiResponse,
+                statusHistory: st.statusHistory,
+                apiMode: st.apiMode,
+                createdAtIso: st.createdAt,
+                updatedAtIso: st.updatedAt,
+                dateLabel: new Date(st.createdAt).toLocaleDateString('en-IN', {
+                  day: '2-digit',
+                  month: 'short',
+                  year: 'numeric',
+                }),
+              })
+            );
+            setTransactions(mappedTxns);
+          }
+        }
+      } catch {
+        // Safe fallback
       }
-
-      if (ordRes.ok) {
-        const ordJson = (await ordRes.json()) as {
-          orders: PaytmOrderItem[];
-          webhookLogs: PaytmWebhookLogItem[];
-          refunds: PaytmRefundItem[];
-          customerWalletBalance: number;
-          mainBusinessWalletBalance: number;
-        };
-        setPaytmOrders(ordJson.orders || []);
-        setWebhookLogs(ordJson.webhookLogs || []);
-        setRefundRecords(ordJson.refunds || []);
-
-        if (typeof ordJson.customerWalletBalance === 'number') {
-          setProfile((prev) => ({
-            ...prev,
-            walletBalance: ordJson.customerWalletBalance,
-          }));
-        }
-        if (typeof ordJson.mainBusinessWalletBalance === 'number') {
-          setMainWallet((prev) => ({
-            ...prev,
-            availableBusinessBalance: ordJson.mainBusinessWalletBalance,
-          }));
-        }
-
-        setActivePendingOrder((prev) => {
-          if (!prev) return null;
-          const updated = (ordJson.orders || []).find(
-            (o) => o.orderId === prev.orderId
-          );
-          return updated || prev;
-        });
-      }
-
-      if (sysRes.ok) {
-        const sysJson = (await sysRes.json()) as {
-          success: boolean;
-          config: RuntimeAdminSystemConfig;
-          serverTransactions?: {
-            txnRef: string;
-            saralCompanyOrderId?: string;
-            saralProviderId?: string;
-            saralCommission?: number;
-            userId: string;
-            serviceCategory: string;
-            operatorName: string;
-            targetIdentifier: string;
-            circle: string;
-            planDescription: string;
-            amount: number;
-            cashbackAmount: number;
-            status: 'success' | 'pending' | 'failed' | 'refunded';
-            operatorRefId: string;
-            apiMode: 'LIVE_API' | 'DEMO_MODE';
-            createdAt: string;
-          }[];
-        };
-        if (sysJson.config) {
-          setAdminSystemConfig(sysJson.config);
-        }
-        if (Array.isArray(sysJson.serverTransactions)) {
-          const mappedTxns: TransactionItem[] = sysJson.serverTransactions.map(
-            (st, i) => ({
-              id: `srv_${st.txnRef}_${i}`,
-              userId: st.userId,
-              txnRef: st.txnRef,
-              saralCompanyOrderId: st.saralCompanyOrderId,
-              saralProviderId: st.saralProviderId,
-              category: (st.serviceCategory as ServiceCategory) || 'mobile',
-              operatorName: st.operatorName,
-              targetIdentifier: st.targetIdentifier,
-              circle: st.circle,
-              planDescription: st.planDescription,
-              amount: st.amount,
-              commissionAmount:
-                st.saralCommission ?? Number((st.amount * 0.025).toFixed(2)),
-              cashbackAmount: st.cashbackAmount,
-              ledgerType: 'debit',
-              paymentMethod: 'Wallet',
-              status: st.status,
-              operatorRefId: st.operatorRefId,
-              apiMode: st.apiMode,
-              dateLabel: new Date(st.createdAt).toLocaleDateString('en-IN', {
-                day: '2-digit',
-                month: 'short',
-                year: 'numeric',
-              }),
-            })
-          );
-          setTransactions(mappedTxns);
-        }
-      }
-    } catch {
-      // Safe fallback
-    }
-  }, []);
+    },
+    [firebaseUser?.email]
+  );
 
   useEffect(() => {
     fetchGatewayState(profile.uid);
@@ -1231,9 +1429,12 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Real-time Firestore listener when signed in
+  // Real-time Firestore listener when signed in (Users + permanent recharge_transactions)
   useEffect(() => {
-    if (!authReady || !firebaseUser) return;
+    if (!authReady || !firebaseUser) {
+      setFirestoreTransactions([]);
+      return;
+    }
     const userRef = doc(db, 'users', firebaseUser.uid);
     const unsubProfile = onSnapshot(
       userRef,
@@ -1249,10 +1450,285 @@ export default function App() {
           `users/${firebaseUser.uid}`
         )
     );
+
+    const isAdminEmail =
+      firebaseUser.email?.toLowerCase() === 'www.maa365@gmail.com';
+    const txnQuery = isAdminEmail
+      ? query(collection(db, 'recharge_transactions'))
+      : query(
+          collection(db, 'recharge_transactions'),
+          where('userId', '==', firebaseUser.uid)
+        );
+
+    const unsubTxns = onSnapshot(
+      txnQuery,
+      (snapshot) => {
+        const docs: UnifiedRechargeTransaction[] = snapshot.docs.map((d) => {
+          const data = d.data() as Record<string, unknown>;
+          const createdTs = data.createdAt as Timestamp | undefined;
+          const updatedTs = data.updatedAt as Timestamp | undefined;
+          const createdIso = createdTs?.toDate
+            ? createdTs.toDate().toISOString()
+            : undefined;
+          const updatedIso = updatedTs?.toDate
+            ? updatedTs.toDate().toISOString()
+            : undefined;
+          const rawStatus = String(data.status || 'PENDING').toUpperCase();
+          const canonicalStatus: 'SUCCESS' | 'FAILED' | 'PENDING' =
+            rawStatus === 'SUCCESS'
+              ? 'SUCCESS'
+              : rawStatus === 'FAILED'
+                ? 'FAILED'
+                : 'PENDING';
+          return {
+            id: `fs_${d.id}`,
+            transactionId: String(data.transactionId || d.id),
+            txnRef: String(data.transactionId || d.id),
+            userId: String(data.userId || firebaseUser.uid),
+            category: String(data.serviceCategory || 'mobile'),
+            operatorName: String(data.operatorName || 'Operator'),
+            targetIdentifier: String(data.mobileNumber || ''),
+            circle: 'All India',
+            planDescription: `${String(data.operatorName || '')} Recharge ₹${Number(data.amount || 0)}`,
+            amount: Number(data.amount || 0),
+            commissionAmount: Number(data.commission || 0),
+            cashbackAmount: Number(data.commission || 0),
+            ledgerType: 'debit',
+            paymentMethod:
+              (data.paymentMethod as 'Wallet' | 'PhonePe' | 'Paytm' | 'UPI') ||
+              'Wallet',
+            status:
+              canonicalStatus === 'SUCCESS'
+                ? 'success'
+                : canonicalStatus === 'FAILED'
+                  ? 'failed'
+                  : 'pending',
+            canonicalStatus,
+            apiTransactionId: String(data.apiTransactionId || ''),
+            saralCompanyOrderId: String(data.apiTransactionId || ''),
+            operatorRefId: String(data.operatorRefId || ''),
+            failureReason: String(data.failureReason || ''),
+            refundStatus:
+              (data.refundStatus as 'none' | 'refunded' | 'not_applicable') ||
+              'none',
+            refundTransactionId: String(data.refundTransactionId || ''),
+            rawApiResponse: (data.rawApiResponse as string) || null,
+            apiMode: 'LIVE_API',
+            createdAtIso: createdIso,
+            updatedAtIso: updatedIso,
+            dateLabel: createdIso
+              ? new Date(createdIso).toLocaleDateString('en-IN', {
+                  day: '2-digit',
+                  month: 'short',
+                  year: 'numeric',
+                })
+              : undefined,
+          };
+        });
+        setFirestoreTransactions(docs);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'recharge_transactions');
+      }
+    );
+
     return () => {
       unsubProfile();
+      unsubTxns();
     };
   }, [authReady, firebaseUser]);
+
+  // Unified deduplicated Transaction History merging Firestore + Backend Persistent Store
+  const unifiedTransactions = useMemo<UnifiedRechargeTransaction[]>(() => {
+    const byId = new Map<string, UnifiedRechargeTransaction>();
+
+    for (const fsTxn of firestoreTransactions) {
+      byId.set(fsTxn.transactionId, fsTxn);
+    }
+
+    for (const st of transactions) {
+      const key = st.transactionId || st.txnRef;
+      const existingFs = byId.get(key);
+      const mapped: UnifiedRechargeTransaction = {
+        id: st.id,
+        transactionId: key,
+        txnRef: st.txnRef,
+        userId: st.userId,
+        category: st.category,
+        operatorName: st.operatorName,
+        targetIdentifier: st.targetIdentifier,
+        circle: st.circle,
+        planDescription: st.planDescription,
+        amount: st.amount,
+        commissionAmount: st.commissionAmount,
+        cashbackAmount: st.cashbackAmount,
+        ledgerType: st.ledgerType,
+        paymentMethod: st.paymentMethod,
+        status: st.status,
+        canonicalStatus: st.canonicalStatus,
+        saralCompanyOrderId: st.saralCompanyOrderId || existingFs?.saralCompanyOrderId,
+        apiTransactionId: st.apiTransactionId || existingFs?.apiTransactionId,
+        operatorRefId: st.operatorRefId || existingFs?.operatorRefId,
+        saralProviderId: st.saralProviderId,
+        failureReason: st.failureReason || existingFs?.failureReason,
+        refundStatus: st.refundStatus || existingFs?.refundStatus,
+        refundTransactionId: st.refundTransactionId || existingFs?.refundTransactionId,
+        rawApiResponse: st.rawApiResponse || existingFs?.rawApiResponse,
+        statusHistory: st.statusHistory,
+        apiMode: st.apiMode,
+        createdAtIso: st.createdAtIso || existingFs?.createdAtIso,
+        updatedAtIso: st.updatedAtIso || existingFs?.updatedAtIso,
+        dateLabel: st.dateLabel || existingFs?.dateLabel,
+      };
+      // Filter non-admin user view strictly to own userId when signed in
+      if (
+        firebaseUser &&
+        !isAuthorizedAdmin &&
+        mapped.userId &&
+        mapped.userId !== firebaseUser.uid &&
+        mapped.userId !== profile.uid
+      ) {
+        continue;
+      }
+      byId.set(key, mapped);
+    }
+
+    return Array.from(byId.values()).sort((a, b) => {
+      const ta = a.createdAtIso ? new Date(a.createdAtIso).getTime() : 0;
+      const tb = b.createdAtIso ? new Date(b.createdAtIso).getTime() : 0;
+      return tb - ta;
+    });
+  }, [firestoreTransactions, transactions, firebaseUser, isAuthorizedAdmin, profile.uid]);
+
+  // Firestore helper: Save recharge record BEFORE calling Saral API
+  const persistPendingRechargeToFirestore = useCallback(
+    async (payload: {
+      transactionId: string;
+      mobileNumber: string;
+      operatorName: string;
+      serviceCategory: string;
+      amount: number;
+      paymentMethod: 'Wallet' | 'PhonePe' | 'Paytm' | 'UPI';
+    }) => {
+      if (!firebaseUser) return;
+      try {
+        await setDoc(doc(db, 'recharge_transactions', payload.transactionId), {
+          transactionId: payload.transactionId,
+          userId: firebaseUser.uid,
+          mobileNumber: payload.mobileNumber.slice(0, 60),
+          operatorName: payload.operatorName.slice(0, 80),
+          serviceCategory: payload.serviceCategory.slice(0, 32),
+          amount: Number(payload.amount),
+          commission: 0,
+          paymentMethod: payload.paymentMethod,
+          apiTransactionId: '',
+          operatorRefId: '',
+          status: 'PENDING',
+          failureReason: 'Request dispatched to Saral Recharge API — awaiting confirmation.',
+          refundStatus: 'none',
+          refundTransactionId: '',
+          rawApiResponse: '{}',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        console.warn('Firestore pre-save recharge_transactions notice:', err);
+      }
+    },
+    [firebaseUser]
+  );
+
+  // Firestore helper: Update the SAME recharge_transactions document when final status arrives
+  const updateRechargeDocInFirestore = useCallback(
+    async (
+      transactionId: string,
+      updates: {
+        status: 'PENDING' | 'SUCCESS' | 'FAILED';
+        apiTransactionId?: string;
+        operatorRefId?: string;
+        failureReason?: string;
+        commission?: number;
+        refundStatus?: 'none' | 'refunded' | 'not_applicable';
+        refundTransactionId?: string;
+        rawApiResponse?: unknown;
+        updatedWalletBalance?: number;
+      }
+    ) => {
+      if (!firebaseUser || !transactionId) return;
+      try {
+        const rawStr = updates.rawApiResponse
+          ? JSON.stringify(updates.rawApiResponse).slice(0, 2400)
+          : '{}';
+        await updateDoc(doc(db, 'recharge_transactions', transactionId), {
+          status: updates.status,
+          apiTransactionId: String(updates.apiTransactionId || '').slice(0, 80),
+          operatorRefId: String(updates.operatorRefId || '').slice(0, 80),
+          failureReason: String(updates.failureReason || '').slice(0, 300),
+          commission: Number(updates.commission || 0),
+          refundStatus: updates.refundStatus || 'none',
+          refundTransactionId: String(updates.refundTransactionId || '').slice(0, 64),
+          rawApiResponse: rawStr,
+          updatedAt: serverTimestamp(),
+        });
+        if (typeof updates.updatedWalletBalance === 'number') {
+          await updateDoc(doc(db, 'users', firebaseUser.uid), {
+            walletBalance: Math.max(0, Number(updates.updatedWalletBalance.toFixed(2))),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          OperationType.UPDATE,
+          `recharge_transactions/${transactionId}`
+        );
+      }
+    },
+    [firebaseUser]
+  );
+
+  // Firestore helper: Persist append-only DEBIT / REFUND / COMMISSION wallet ledger records
+  const persistWalletLedgerEntriesToFirestore = useCallback(
+    async (
+      entries:
+        | {
+            entryId: string;
+            userId: string;
+            transactionId: string;
+            entryType: 'DEBIT' | 'REFUND' | 'COMMISSION' | 'CREDIT';
+            amount: number;
+            balanceAfter: number;
+            remarks: string;
+          }[]
+        | undefined
+    ) => {
+      if (!firebaseUser || !Array.isArray(entries) || entries.length === 0) {
+        return;
+      }
+      for (const entry of entries) {
+        if (!entry?.entryId || !entry.transactionId) continue;
+        try {
+          await setDoc(doc(db, 'wallet_ledger', entry.entryId.slice(0, 64)), {
+            entryId: entry.entryId.slice(0, 64),
+            userId: firebaseUser.uid,
+            transactionId: entry.transactionId.slice(0, 64),
+            entryType: entry.entryType,
+            amount: Number(entry.amount || 0),
+            balanceAfter: Math.max(0, Number(entry.balanceAfter || 0)),
+            remarks: String(entry.remarks || '').slice(0, 240),
+            createdAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(
+            err,
+            OperationType.CREATE,
+            `wallet_ledger/${entry.entryId}`
+          );
+        }
+      }
+    },
+    [firebaseUser]
+  );
 
   // Auto-detect mobile operator on input change
   const handleMobileInput = async (val: string) => {
@@ -1454,11 +1930,12 @@ export default function App() {
     setConfirmRechargeModalOpen(true);
   };
 
-  // Execute Mobile Recharge, DTH Recharge, or Bill Payment via Backend API
+  // Execute Mobile Recharge, DTH Recharge, or Bill Payment via Secure Server-Side Backend
   const handleExecuteBackendTransaction = async (params: {
     serviceCategory: ServiceCategory;
     operatorId: string;
     operatorName: string;
+    provider_id?: string;
     targetIdentifier: string;
     circle: string;
     amount: number;
@@ -1467,24 +1944,62 @@ export default function App() {
   }) => {
     setIsProcessing(true);
     setStatusFeedback(null);
+    const generatedTxnId = `REX${Date.now().toString().slice(-9)}${Math.floor(10 + Math.random() * 89)}`;
+    const clientRequestId = `REQ_${generatedTxnId}`;
+    const exactConfirmedAmount = Number(
+      (params.confirmedAmount ?? params.amount).toFixed(2)
+    );
+
     try {
-      const exactConfirmedAmount = Number(
-        (params.confirmedAmount ?? params.amount).toFixed(2)
-      );
+      // 1. Save transaction record to Firestore recharge_transactions BEFORE calling Saral API
+      await persistPendingRechargeToFirestore({
+        transactionId: generatedTxnId,
+        mobileNumber: params.targetIdentifier,
+        operatorName: params.operatorName,
+        serviceCategory: params.serviceCategory,
+        amount: exactConfirmedAmount,
+        paymentMethod: 'Wallet',
+      });
+
+      // 2. Call secure backend route (Saral API key & PIN remain strictly server-side)
       const res = await fetch('/api/transactions/execute', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId: profile.uid,
+          transactionId: generatedTxnId,
+          clientRequestId,
+          paymentMethod: 'Wallet',
           ...params,
           amount: exactConfirmedAmount,
           confirmedAmount: exactConfirmedAmount,
-          simulatePending: simulatePendingMode,
         }),
       });
       const data = await res.json();
 
+      await fetchGatewayState(profile.uid);
+      setConfirmRechargeModalOpen(false);
+
+      const serverTxn = data.transaction;
+      const finalTxnId = serverTxn?.transactionId || serverTxn?.txnRef || generatedTxnId;
+
+      // Case 1: Backend Confirmed FAILED (auto-refunded once)
       if (!res.ok || !data.success) {
+        if (serverTxn) {
+          await updateRechargeDocInFirestore(finalTxnId, {
+            status: 'FAILED',
+            apiTransactionId: serverTxn.apiTransactionId || serverTxn.saralCompanyOrderId || '',
+            operatorRefId: serverTxn.operatorRefId || 'FAILED',
+            failureReason: serverTxn.failureReason || data.message || 'Recharge failed',
+            commission: 0,
+            refundStatus: serverTxn.refundStatus || (data.refunded ? 'refunded' : 'none'),
+            refundTransactionId: serverTxn.refundTransactionId || data.refundTransactionId || '',
+            rawApiResponse: data.saralResponse || serverTxn.rawApiResponse || { message: data.message },
+            updatedWalletBalance: data.walletBalance,
+          });
+          await persistWalletLedgerEntriesToFirestore(data.ledgerEntries);
+        }
+
         setStatusFeedback({
           type: data.code === 'PENDING_TXN_CHECK_REQUIRED' ? 'pending' : 'error',
           title:
@@ -1492,37 +2007,76 @@ export default function App() {
               ? 'Duplicate Recharge Blocked'
               : data.code === 'PENDING_TXN_CHECK_REQUIRED'
                 ? 'Pending Transaction Verification Required'
-                : 'Transaction Declined',
+                : 'Recharge Failed',
           detail: data.message || 'Unable to process recharge.',
         });
-        setConfirmRechargeModalOpen(false);
+
+        // Show Red Failed Animation + Failure Sound + Refund Confirmation if API returned FAILED
+        if (data.backendVerificationEvent?.eventType === 'RECHARGE_FAILED') {
+          triggerVerifiedRechargeFailedStatus(data.backendVerificationEvent);
+        }
         return;
       }
 
-      await fetchGatewayState(profile.uid);
-      setConfirmRechargeModalOpen(false);
+      // Case 2: Backend Confirmed PENDING (DO NOT refund; start automatic polling)
+      if (
+        serverTxn?.canonicalStatus === 'PENDING' ||
+        serverTxn?.status === 'pending'
+      ) {
+        await updateRechargeDocInFirestore(finalTxnId, {
+          status: 'PENDING',
+          apiTransactionId: serverTxn.apiTransactionId || serverTxn.saralCompanyOrderId || '',
+          operatorRefId: serverTxn.operatorRefId || '',
+          failureReason: serverTxn.failureReason || data.message || 'Awaiting operator confirmation',
+          commission: 0,
+          refundStatus: 'none',
+          refundTransactionId: '',
+          rawApiResponse: data.saralResponse || serverTxn.rawApiResponse || {},
+          updatedWalletBalance: data.walletBalance,
+        });
+        await persistWalletLedgerEntriesToFirestore(data.ledgerEntries);
+
+        setStatusFeedback({
+          type: 'pending',
+          title: `Recharge Pending (${finalTxnId})`,
+          detail: data.message,
+        });
+
+        if (data.backendVerificationEvent?.eventType === 'RECHARGE_PENDING') {
+          triggerVerifiedRechargePendingStatus(data.backendVerificationEvent);
+        }
+        return;
+      }
+
+      // Case 3: Backend Confirmed Live SUCCESS
+      await updateRechargeDocInFirestore(finalTxnId, {
+        status: 'SUCCESS',
+        apiTransactionId: serverTxn?.apiTransactionId || serverTxn?.saralCompanyOrderId || '',
+        operatorRefId: serverTxn?.operatorRefId || '',
+        failureReason: '',
+        commission: Number(serverTxn?.commission ?? serverTxn?.cashbackAmount ?? 0),
+        refundStatus: 'not_applicable',
+        refundTransactionId: '',
+        rawApiResponse: data.saralResponse || serverTxn?.rawApiResponse || {},
+        updatedWalletBalance: data.walletBalance,
+      });
+      await persistWalletLedgerEntriesToFirestore(data.ledgerEntries);
 
       setStatusFeedback({
-        type: data.transaction?.status === 'pending' ? 'pending' : 'success',
-        title:
-          data.transaction?.status === 'pending'
-            ? `Recharge Pending (${data.transaction.txnRef})`
-            : `Recharge Successful! (${data.transaction.txnRef})`,
+        type: 'success',
+        title: `Recharge Successful! (${finalTxnId})`,
         detail: data.message,
       });
 
-      // Trigger Full-Screen Recharge Success Animation & Sound ONLY on backend-verified SUCCESS
-      if (
-        data.transaction?.status === 'success' &&
-        data.backendVerificationEvent
-      ) {
+      if (data.backendVerificationEvent?.eventType === 'RECHARGE_SUCCESS') {
         triggerVerifiedRechargeSuccessCelebration(data.backendVerificationEvent);
       }
     } catch {
       setStatusFeedback({
-        type: 'error',
-        title: 'Server Connection Error',
-        detail: 'Could not reach backend transaction processor.',
+        type: 'pending',
+        title: `Network Timeout (${generatedTxnId})`,
+        detail:
+          'Connection interrupted while contacting backend. Transaction is saved as PENDING — please check status before retrying.',
       });
     } finally {
       setIsProcessing(false);
@@ -1555,24 +2109,46 @@ export default function App() {
         return;
       }
 
-      const resolvedStatus = data.transaction?.status;
+      const txn = data.transaction;
+      const canonical =
+        txn?.canonicalStatus ||
+        (txn?.status === 'success'
+          ? 'SUCCESS'
+          : txn?.status === 'failed'
+            ? 'FAILED'
+            : 'PENDING');
+
+      // Update the SAME Firestore recharge_transactions document
+      if (txn) {
+        await updateRechargeDocInFirestore(txn.transactionId || txnRef, {
+          status: canonical,
+          apiTransactionId: txn.apiTransactionId || txn.saralCompanyOrderId || '',
+          operatorRefId: txn.operatorRefId || '',
+          failureReason: txn.failureReason || '',
+          commission: Number(txn.commission ?? txn.cashbackAmount ?? 0),
+          refundStatus: txn.refundStatus || 'none',
+          refundTransactionId: txn.refundTransactionId || '',
+          rawApiResponse: data.saralResponse || txn.rawApiResponse || {},
+          updatedWalletBalance: data.walletBalance,
+        });
+        await persistWalletLedgerEntriesToFirestore(data.ledgerEntries);
+      }
+
       setStatusFeedback({
         type:
-          resolvedStatus === 'success'
+          canonical === 'SUCCESS'
             ? 'success'
-            : resolvedStatus === 'pending'
+            : canonical === 'PENDING'
               ? 'pending'
               : 'error',
-        title: `Live Saral Status: ${String(resolvedStatus || 'pending').toUpperCase()} (${txnRef})`,
+        title: `Live Saral Status: ${canonical} (${txnRef})`,
         detail: data.message,
       });
 
-      // Trigger Recharge Success Animation & Sound ONLY if pending transaction resolved to verified live SUCCESS
-      if (
-        resolvedStatus === 'success' &&
-        data.backendVerificationEvent
-      ) {
+      if (canonical === 'SUCCESS' && data.backendVerificationEvent) {
         triggerVerifiedRechargeSuccessCelebration(data.backendVerificationEvent);
+      } else if (canonical === 'FAILED' && data.backendVerificationEvent) {
+        triggerVerifiedRechargeFailedStatus(data.backendVerificationEvent);
       }
     } catch {
       setStatusFeedback({
@@ -1948,6 +2524,13 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    setActiveRechargeCelebration(null);
+    setActiveRechargeFailed(null);
+    setActiveRechargePending(null);
+    setActiveWalletCreditCelebration(null);
+    setStatusFeedback(null);
+    setFirestoreTransactions([]);
+    setTransactions([]);
     await signOut(auth);
   };
 
@@ -2372,7 +2955,7 @@ export default function App() {
                     : 'bg-rose-50 dark:bg-rose-950/70 border-rose-300 dark:border-rose-800 text-rose-900 dark:text-rose-200'
               }`}
             >
-              <div className="flex items-start gap-2">
+              <div className="flex items-start gap-2 flex-1">
                 {statusFeedback.type === 'success' ? (
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                 ) : statusFeedback.type === 'pending' ? (
@@ -2380,13 +2963,181 @@ export default function App() {
                 ) : (
                   <XCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                 )}
-                <div>
+                <div className="flex-1">
                   <p className="text-xs font-extrabold">
                     {statusFeedback.title}
                   </p>
-                  <p className="text-[11px] opacity-90 mt-0.5 leading-snug">
+                  <p className="text-[11px] opacity-90 mt-0.5 leading-snug break-words">
                     {statusFeedback.detail}
                   </p>
+                  {(() => {
+                    const ipMatch = statusFeedback.detail.match(
+                      /([0-9]{1,3}(?:\.[0-9]{1,3}){3})/
+                    );
+                    if (!ipMatch) return null;
+                    const detectedIp = ipMatch[1];
+                    return (
+                      <div className="mt-2.5 pt-2 border-t border-rose-200 dark:border-rose-800/70 space-y-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(detectedIp);
+                                setCopiedBannerIp(true);
+                                setTimeout(() => setCopiedBannerIp(false), 2500);
+                              } catch {
+                                // Ignore clipboard errors
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10px] font-black flex items-center gap-1 shadow-xs"
+                          >
+                            <Copy className="w-3 h-3" />
+                            <span>
+                              {copiedBannerIp
+                                ? `Copied ${detectedIp} ✓`
+                                : `Copy IP: ${detectedIp}`}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={verifyingSaralIp}
+                            onClick={async () => {
+                              setVerifyingSaralIp(true);
+                              try {
+                                const res = await fetch('/api/saral/verify-ip');
+                                const data = await res.json();
+                                setStatusFeedback({
+                                  type: data.isWhitelisted ? 'success' : 'error',
+                                  title: data.isWhitelisted
+                                    ? `Server IP ${data.detectedServerIp} Whitelisted ✓`
+                                    : `IP ${data.detectedServerIp} Pending Whitelist`,
+                                  detail:
+                                    data.message ||
+                                    `Please whitelist Server IP ${data.detectedServerIp} in saralrecharge.co.in → API Settings → IP Whitelist.`,
+                                });
+                              } catch {
+                                // Non-fatal
+                              } finally {
+                                setVerifyingSaralIp(false);
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-black flex items-center gap-1 shadow-xs"
+                          >
+                            <RefreshCw
+                              className={`w-3 h-3 ${verifyingSaralIp ? 'animate-spin' : ''}`}
+                            />
+                            <span>
+                              {verifyingSaralIp
+                                ? 'Checking...'
+                                : 'Verify IP Whitelist Live'}
+                            </span>
+                          </button>
+
+                          {saralOtpStep === 'idle' && (
+                            <button
+                              type="button"
+                              disabled={saralOtpLoading}
+                              onClick={async () => {
+                                setSaralOtpLoading(true);
+                                try {
+                                  const res = await fetch(
+                                    '/api/saral/portal-send-otp',
+                                    {
+                                      method: 'POST',
+                                      headers: {
+                                        'Content-Type': 'application/json',
+                                      },
+                                      body: JSON.stringify({
+                                        mobile_number: '9101779375',
+                                      }),
+                                    }
+                                  );
+                                  const data = await res.json();
+                                  if (data.success) {
+                                    setSaralOtpStep('sent');
+                                  }
+                                } catch {
+                                  // Non-fatal
+                                } finally {
+                                  setSaralOtpLoading(false);
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-[10px] font-black flex items-center gap-1 shadow-xs"
+                            >
+                              <ShieldCheck className="w-3 h-3" />
+                              <span>
+                                {saralOtpLoading
+                                  ? 'Sending OTP...'
+                                  : 'Auto-Sync IP via Saral OTP'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+
+                        {saralOtpStep === 'sent' && (
+                          <div className="flex items-center gap-1.5 bg-white/90 dark:bg-slate-900/90 p-1.5 rounded-xl border border-purple-300 dark:border-purple-800">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={saralOtpInput}
+                              onChange={(e) =>
+                                setSaralOtpInput(
+                                  e.target.value.replace(/\D/g, '')
+                                )
+                              }
+                              placeholder="Enter Saral OTP sent to 9101779375"
+                              className="flex-1 bg-transparent px-2 py-1 text-[11px] font-extrabold text-slate-900 dark:text-white focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={saralOtpLoading || !saralOtpInput.trim()}
+                              onClick={async () => {
+                                setSaralOtpLoading(true);
+                                try {
+                                  const res = await fetch(
+                                    '/api/saral/portal-verify-otp',
+                                    {
+                                      method: 'POST',
+                                      headers: {
+                                        'Content-Type': 'application/json',
+                                      },
+                                      body: JSON.stringify({
+                                        mobile_number: '9101779375',
+                                        otp: saralOtpInput.trim(),
+                                      }),
+                                    }
+                                  );
+                                  const data = await res.json();
+                                  setSaralOtpStep('idle');
+                                  setSaralOtpInput('');
+                                  setStatusFeedback({
+                                    type: data.isWhitelisted
+                                      ? 'success'
+                                      : 'pending',
+                                    title: data.isWhitelisted
+                                      ? 'Saral IP Whitelisted ✓'
+                                      : 'Saral Portal Verified',
+                                    detail:
+                                      data.message ||
+                                      `Server IP ${detectedIp} checked.`,
+                                  });
+                                } catch {
+                                  // Non-fatal
+                                } finally {
+                                  setSaralOtpLoading(false);
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black"
+                            >
+                              {saralOtpLoading ? 'Syncing...' : 'Verify OTP'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
               <button
@@ -2792,11 +3543,15 @@ export default function App() {
                   <div className="grid grid-cols-4 gap-2">
                     {TELECOM_OPERATORS.map((op) => {
                       const isSelected = selectedOperator === op.id;
+                      const displayCode =
+                        op.id === 'bsnl'
+                          ? bsnlProviderCode
+                          : op.saralProviderCode;
                       return (
                         <button
                           key={op.id}
                           onClick={() => setSelectedOperator(op.id)}
-                          className={`relative rounded-2xl p-2.5 bg-white dark:bg-slate-800 border-2 flex flex-col items-center justify-center gap-1.5 transition-all shadow-xs ${
+                          className={`relative rounded-2xl p-2.5 bg-white dark:bg-slate-800 border-2 flex flex-col items-center justify-center gap-1 transition-all shadow-xs ${
                             isSelected
                               ? 'border-blue-600 ring-2 ring-blue-500/20'
                               : 'border-blue-100 dark:border-slate-700'
@@ -2815,10 +3570,41 @@ export default function App() {
                           <span className="text-[11px] font-extrabold text-slate-800 dark:text-slate-200">
                             {op.brandTitle}
                           </span>
+                          <span className="text-[9px] font-mono font-black px-1.5 py-0.5 rounded bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200/70 dark:border-purple-800">
+                            Code: {displayCode}
+                          </span>
                         </button>
                       );
                     })}
                   </div>
+
+                  {/* BSNL Recharge Type Selector: Top Up (Code 7) vs Special Recharge (Code 6) */}
+                  {selectedOperator === 'bsnl' && (
+                    <div className="grid grid-cols-2 gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setBsnlProviderCode('7')}
+                        className={`py-2 px-2.5 rounded-xl text-[11px] font-black border transition-all ${
+                          bsnlProviderCode === '7'
+                            ? 'bg-blue-700 text-white border-blue-700 shadow-xs'
+                            : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-blue-200 dark:border-slate-700'
+                        }`}
+                      >
+                        Bsnl - Top Up (Code: 7)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBsnlProviderCode('6')}
+                        className={`py-2 px-2.5 rounded-xl text-[11px] font-black border transition-all ${
+                          bsnlProviderCode === '6'
+                            ? 'bg-purple-700 text-white border-purple-700 shadow-xs'
+                            : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-blue-200 dark:border-slate-700'
+                        }`}
+                      >
+                        Bsnl - Special (Code: 6)
+                      </button>
+                    </div>
+                  )}
 
                   {/* Telecom Circle Selector */}
                   <div className="flex items-center justify-between bg-white/80 dark:bg-slate-800/80 rounded-xl px-3 py-2 border border-blue-100 dark:border-slate-700">
@@ -3044,8 +3830,21 @@ export default function App() {
                         onClick={() =>
                           openFinalPaymentConfirmation({
                             serviceCategory: 'mobile',
-                            operatorId: selectedOperator,
-                            operatorName: activeOpMeta.name,
+                            operatorId:
+                              selectedOperator === 'bsnl' &&
+                              bsnlProviderCode === '6'
+                                ? 'bsnl_special'
+                                : selectedOperator,
+                            operatorName:
+                              selectedOperator === 'bsnl'
+                                ? bsnlProviderCode === '6'
+                                  ? 'Bsnl - Special Recharge'
+                                  : 'Bsnl - Top Up'
+                                : activeOpMeta.name,
+                            providerId:
+                              selectedOperator === 'bsnl'
+                                ? bsnlProviderCode
+                                : activeOpMeta.saralProviderCode,
                             targetIdentifier: mobileNumber,
                             targetLabel: 'Mobile Number',
                             circle: selectedCircle,
@@ -3318,8 +4117,26 @@ export default function App() {
                               ) || TELECOM_OPERATORS[0];
                             openFinalPaymentConfirmation({
                               serviceCategory: 'mobile',
-                              operatorId: selectedOperator,
-                              operatorName: opMeta.name,
+                              operatorId:
+                                selectedOperator === 'bsnl' &&
+                                (plan.category === 'special_offers' ||
+                                  plan.category === 'unlimited' ||
+                                  plan.category === 'validity' ||
+                                  bsnlProviderCode === '6')
+                                  ? 'bsnl_special'
+                                  : selectedOperator,
+                              operatorName:
+                                selectedOperator === 'bsnl'
+                                  ? plan.category === 'talktime'
+                                    ? 'Bsnl - Top Up'
+                                    : 'Bsnl - Special Recharge'
+                                  : opMeta.name,
+                              providerId:
+                                selectedOperator === 'bsnl'
+                                  ? plan.category === 'talktime'
+                                    ? '7'
+                                    : '6'
+                                  : opMeta.saralProviderCode,
                               targetIdentifier: mobileNumber,
                               targetLabel: 'Mobile Number',
                               circle: selectedCircle,
@@ -3398,6 +4215,9 @@ export default function App() {
                           style={{ color: dth.accentColor }}
                         >
                           {dth.shortName}
+                        </span>
+                        <span className="mt-1 text-[9px] font-mono font-black px-1.5 py-0.5 rounded bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300">
+                          Code: {dth.saralProviderCode}
                         </span>
                       </button>
                     );
@@ -3622,6 +4442,7 @@ export default function App() {
                               serviceCategory: 'dth',
                               operatorId: activeDthOperator.id,
                               operatorName: activeDthOperator.name,
+                              providerId: activeDthOperator.saralProviderCode,
                               targetIdentifier: dthCustomerId,
                               targetLabel: 'DTH Customer ID',
                               customerName: dthSubscriberInfo.customerName,
@@ -4603,152 +5424,46 @@ export default function App() {
           {/* TAB 3: TRANSACTION HISTORY & PENDING STATUS CHECK                 */}
           {/* ================================================================= */}
           {bottomTab === 'history' && (
-            <div className="p-3.5 space-y-3.5">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-base font-black text-slate-900 dark:text-white">
-                    Transaction & Wallet Ledger
-                  </h2>
-                  <p className="text-[11px] text-slate-500">
-                    Recharges, Bill Payments, Paytm Orders & Pending Verification
-                  </p>
-                </div>
-                <button
-                  onClick={() => fetchGatewayState(profile.uid)}
-                  className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-blue-200 dark:border-slate-700 text-blue-700"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Recharge & Bill Transactions List */}
-              <div className="space-y-2.5">
-                {transactions.map((t) => (
-                  <div
-                    key={t.id}
-                    className="bg-white dark:bg-slate-800 rounded-2xl p-3.5 border border-blue-100 dark:border-slate-700 shadow-xs space-y-2"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-blue-50 dark:bg-slate-700 text-blue-700 dark:text-blue-300">
-                          {t.category.toUpperCase()} · {t.txnRef}
-                        </span>
-                        <h4 className="text-xs font-black text-slate-900 dark:text-white mt-1">
-                          {t.operatorName} ({t.targetIdentifier})
-                        </h4>
-                        <p className="text-[11px] text-slate-500">
-                          {t.planDescription}
-                        </p>
-                        <p className="text-[10px] font-mono text-slate-500 mt-0.5">
-                          Order ID: {t.saralCompanyOrderId || `RC${t.txnRef}`} ·
-                          Live Operator ID: {t.operatorRefId || '88178'}
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-sm font-black text-slate-900 dark:text-white">
-                          ₹{t.amount}
-                        </p>
-                        {t.cashbackAmount && t.cashbackAmount > 0 ? (
-                          <p className="text-[10px] font-extrabold text-emerald-600">
-                            +₹{t.cashbackAmount.toFixed(2)} Cashback
-                          </p>
-                        ) : null}
-                        <span
-                          className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                            t.status === 'success'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : t.status === 'pending'
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-rose-100 text-rose-800'
-                          }`}
-                        >
-                          {t.status}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Saral V1 Quick Actions: Check Status & Raise Complaint */}
-                    <div className="pt-2 border-t border-slate-100 dark:border-slate-700/70 flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[10px] font-mono text-slate-400">
-                        request_order_id: {t.txnRef}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          onClick={async () => {
-                            try {
-                              const res = await fetch(
-                                `/api/saral/status?request_order_id=${encodeURIComponent(
-                                  t.txnRef
-                                )}`
-                              );
-                              const data = await res.json();
-                              setStatusFeedback({
-                                type:
-                                  String(data.status).toLowerCase() === 'failed'
-                                    ? 'error'
-                                    : 'success',
-                                title: `Saral RechargeStatus: ${data.status || 'Verified'} (${t.txnRef})`,
-                                detail: `Company Order ID: ${data.order_id || t.saralCompanyOrderId || 'N/A'} · Live Operator ID: ${data.operator_id || t.operatorRefId || '88178'} · Commission: ₹${data.commission ?? 0} · ${data.remark || data.message || ''}`,
-                              });
-                            } catch {
-                              // Ignore
-                            }
-                          }}
-                          className="px-2 py-1 rounded-lg bg-blue-50 dark:bg-slate-700 text-blue-700 dark:text-blue-300 text-[10px] font-black"
-                        >
-                          Check Status
-                        </button>
-                        <button
-                          onClick={async () => {
-                            const companyId =
-                              t.saralCompanyOrderId || `RC${t.txnRef}`;
-                            try {
-                              const res = await fetch('/api/saral/complaint', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({
-                                  order_id: companyId,
-                                  subject: `Customer dispute on ${t.operatorName} ${t.targetIdentifier} (₹${t.amount})`,
-                                }),
-                              });
-                              const data = await res.json();
-                              setStatusFeedback({
-                                type:
-                                  data.type === 'error' ? 'error' : 'success',
-                                title: `Saral Complaint Registered (${companyId})`,
-                                detail: data.message,
-                              });
-                            } catch {
-                              // Ignore
-                            }
-                          }}
-                          className="px-2 py-1 rounded-lg bg-amber-100 text-amber-900 text-[10px] font-black"
-                        >
-                          Raise Complaint
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Pending Transaction Verification Requirement Button */}
-                    {t.status === 'pending' && (
-                      <div className="pt-2 border-t border-amber-200 dark:border-slate-700 flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                          Verify live status via Saral /RechargeStatus:
-                        </span>
-                        <button
-                          onClick={() =>
-                            handleCheckPendingTransactionStatus(t.txnRef)
-                          }
-                          className="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[10px] font-black"
-                        >
-                          Check Live Saral Status
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
+            <TransactionHistoryPanel
+              transactions={unifiedTransactions}
+              isRefreshing={isRefreshingHistory}
+              isProcessing={isProcessing}
+              onRefresh={async () => {
+                setIsRefreshingHistory(true);
+                try {
+                  await fetchGatewayState(profile.uid);
+                } finally {
+                  setIsRefreshingHistory(false);
+                }
+              }}
+              onCheckPendingStatus={handleCheckPendingTransactionStatus}
+              onRaiseComplaint={async (t) => {
+                const companyId =
+                  t.apiTransactionId || t.saralCompanyOrderId || t.txnRef;
+                try {
+                  const res = await fetch('/api/saral/complaint', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      order_id: companyId,
+                      subject: `Customer dispute on ${t.operatorName} ${t.targetIdentifier} (₹${t.amount})`,
+                    }),
+                  });
+                  const data = await res.json();
+                  setStatusFeedback({
+                    type: data.type === 'error' ? 'error' : 'success',
+                    title: `Saral Complaint Registered (${companyId})`,
+                    detail: data.message,
+                  });
+                } catch {
+                  setStatusFeedback({
+                    type: 'error',
+                    title: 'Complaint Submission Failed',
+                    detail: 'Unable to reach Saral Complaint API.',
+                  });
+                }
+              }}
+            />
           )}
 
           {/* ================================================================= */}
@@ -5458,82 +6173,17 @@ export default function App() {
             </div>
           )}
 
-          {/* Sub-Tab 4: View Successful, Pending, and Failed Transactions */}
+          {/* Sub-Tab 4: Authorized Admin Recharge Analytics, Refunds & Status Monitor */}
           {adminSubTab === 'transactions_status' && (
-            <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-blue-200 dark:border-slate-800 shadow-sm space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-base font-black">
-                    Recharge & Bill Transactions (Success / Pending / Failed)
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Duplicate requests within 3 minutes are blocked. Pending
-                    recharges must be verified before retry.
-                  </p>
-                </div>
-                <button
-                  onClick={() =>
-                    handleExecuteBackendTransaction({
-                      serviceCategory: 'mobile',
-                      operatorId: 'jio',
-                      operatorName: 'Reliance Jio',
-                      targetIdentifier: '9800112233',
-                      circle: 'West Bengal',
-                      amount: 299,
-                      planDescription: 'Simulated Pending Recharge Test Pack',
-                    })
-                  }
-                  className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-black"
-                >
-                  + Run Test Recharge
-                </button>
-              </div>
-
-              <div className="space-y-2.5">
-                {transactions.map((t) => (
-                  <div
-                    key={t.id}
-                    className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div>
-                      <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-blue-100 text-blue-800">
-                        {t.txnRef} · {t.category}
-                      </span>
-                      <p className="text-xs font-black mt-1">
-                        {t.operatorName} · {t.targetIdentifier} · ₹{t.amount}
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        {t.planDescription} · Operator Ref:{' '}
-                        {t.operatorRefId || 'Verified'}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`px-3 py-1 rounded-full text-xs font-black uppercase ${
-                          t.status === 'success'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : t.status === 'pending'
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-rose-100 text-rose-800'
-                        }`}
-                      >
-                        {t.status}
-                      </span>
-                      {t.status === 'pending' && (
-                        <button
-                          onClick={() =>
-                            handleCheckPendingTransactionStatus(t.txnRef)
-                          }
-                          className="px-3 py-1 rounded-xl bg-blue-600 text-white text-xs font-bold"
-                        >
-                          Check Live Saral Status
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <AdminRechargeMetricsPanel
+              isAuthorizedAdmin={isAuthorizedAdmin}
+              adminEmail={firebaseUser?.email || 'www.maa365@gmail.com'}
+              transactions={unifiedTransactions}
+              isProcessing={isProcessing}
+              onRefresh={() => fetchGatewayState(profile.uid)}
+              onCheckPendingStatus={handleCheckPendingTransactionStatus}
+              onSignInAdmin={handleGoogleSignIn}
+            />
           )}
 
           {/* Sub-Tab 5: Cashback, Banners, Withdraw/Transfer Toggles & Maintenance Mode */}
@@ -6061,6 +6711,15 @@ export default function App() {
                     </span>
                   </div>
 
+                  {activePayload.providerId && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-blue-200">Saral Provider Code</span>
+                      <span className="font-mono font-black px-2 py-0.5 rounded bg-white/15 text-amber-200">
+                        provider_id: {activePayload.providerId}
+                      </span>
+                    </div>
+                  )}
+
                   <div className="flex items-center justify-between">
                     <span className="text-blue-200">
                       {activePayload.targetLabel || 'Customer Number / ID'}
@@ -6170,6 +6829,7 @@ export default function App() {
                         serviceCategory: activePayload.serviceCategory,
                         operatorId: activePayload.operatorId,
                         operatorName: activePayload.operatorName,
+                        provider_id: activePayload.providerId,
                         targetIdentifier: activePayload.targetIdentifier,
                         circle: activePayload.circle,
                         amount: confirmedAmount,
@@ -6552,8 +7212,15 @@ export default function App() {
       {/* ===================================================================== */}
       <CelebrationAndVoiceOverlay
         rechargeCelebration={activeRechargeCelebration}
+        rechargeFailedStatus={activeRechargeFailed}
+        rechargePendingStatus={activeRechargePending}
         walletCreditCelebration={activeWalletCreditCelebration}
         onDismissRecharge={() => setActiveRechargeCelebration(null)}
+        onDismissFailed={() => setActiveRechargeFailed(null)}
+        onDismissPending={() => setActiveRechargePending(null)}
+        onPollPendingStatus={(txnRef) =>
+          handleCheckPendingTransactionStatus(txnRef)
+        }
         onDismissWalletCredit={() => setActiveWalletCreditCelebration(null)}
         prefs={celebrationPrefs}
         onUpdatePrefs={handleUpdateCelebrationPrefs}

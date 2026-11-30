@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  XCircle,
+  Clock,
+  RefreshCw,
   Download,
   Share2,
   Volume2,
@@ -12,12 +15,16 @@ import {
   Vibrate,
   Languages,
   Play,
+  AlertTriangle,
+  RotateCcw,
 } from 'lucide-react';
 import {
   CelebrationPreferences,
   ReceiptTransactionData,
   generateReceiptPngBlob,
   playRechargeSuccessSound,
+  playRechargeFailedSound,
+  playRechargePendingSound,
   announceWalletCreditVoice,
   buildWalletCreditSpeechSentences,
   stopAllVoiceAnnouncements,
@@ -39,6 +46,35 @@ export interface ActiveRechargeSuccessCelebration {
   updatedWalletBalance?: number;
 }
 
+export interface ActiveRechargeFailedStatus {
+  eventId: string;
+  txnRef: string;
+  apiTransactionId?: string;
+  serviceCategory: string;
+  operatorName: string;
+  targetIdentifier: string;
+  amount: number;
+  failureReason: string;
+  refundStatus: 'none' | 'refunded' | 'not_applicable';
+  refundTransactionId?: string;
+  refundAmount?: number;
+  updatedWalletBalance?: number;
+  timestamp: string;
+}
+
+export interface ActiveRechargePendingStatus {
+  eventId: string;
+  txnRef: string;
+  apiTransactionId?: string;
+  serviceCategory: string;
+  operatorName: string;
+  targetIdentifier: string;
+  amount: number;
+  pendingReason: string;
+  updatedWalletBalance?: number;
+  timestamp: string;
+}
+
 export interface ActiveWalletCreditCelebration {
   eventId: string;
   orderId: string;
@@ -53,8 +89,13 @@ export interface ActiveWalletCreditCelebration {
 
 interface CelebrationOverlayProps {
   rechargeCelebration: ActiveRechargeSuccessCelebration | null;
+  rechargeFailedStatus?: ActiveRechargeFailedStatus | null;
+  rechargePendingStatus?: ActiveRechargePendingStatus | null;
   walletCreditCelebration: ActiveWalletCreditCelebration | null;
   onDismissRecharge: () => void;
+  onDismissFailed?: () => void;
+  onDismissPending?: () => void;
+  onPollPendingStatus?: (txnRef: string) => Promise<void> | void;
   onDismissWalletCredit: () => void;
   prefs: CelebrationPreferences;
   onUpdatePrefs: (next: CelebrationPreferences) => void;
@@ -86,8 +127,13 @@ const FLOATING_RUPEE_POSITIONS = [
 
 export const CelebrationAndVoiceOverlay: React.FC<CelebrationOverlayProps> = ({
   rechargeCelebration,
+  rechargeFailedStatus = null,
+  rechargePendingStatus = null,
   walletCreditCelebration,
   onDismissRecharge,
+  onDismissFailed,
+  onDismissPending,
+  onPollPendingStatus,
   onDismissWalletCredit,
   prefs,
   onUpdatePrefs,
@@ -98,12 +144,39 @@ export const CelebrationAndVoiceOverlay: React.FC<CelebrationOverlayProps> = ({
   const [receiptActionMsg, setReceiptActionMsg] = useState<string | null>(null);
   const [isGeneratingReceipt, setIsGeneratingReceipt] =
     useState<boolean>(false);
+  const [pollCountdown, setPollCountdown] = useState<number>(5);
+  const [isPollingNow, setIsPollingNow] = useState<boolean>(false);
 
   const activeMode = rechargeCelebration
     ? 'recharge_success'
-    : walletCreditCelebration
-      ? 'wallet_credit'
-      : null;
+    : rechargeFailedStatus
+      ? 'recharge_failed'
+      : rechargePendingStatus
+        ? 'recharge_pending'
+        : walletCreditCelebration
+          ? 'wallet_credit'
+          : null;
+
+  // Automatic 5-second Saral /RechargeStatus polling while PENDING modal is open
+  useEffect(() => {
+    if (activeMode !== 'recharge_pending' || !rechargePendingStatus || !onPollPendingStatus) {
+      return;
+    }
+    setPollCountdown(5);
+    const intervalId = setInterval(() => {
+      setPollCountdown((prev) => {
+        if (prev <= 1) {
+          setIsPollingNow(true);
+          Promise.resolve(onPollPendingStatus(rechargePendingStatus.txnRef)).finally(() => {
+            setIsPollingNow(false);
+          });
+          return 5;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(intervalId);
+  }, [activeMode, rechargePendingStatus, onPollPendingStatus]);
 
   const targetAmount = rechargeCelebration
     ? rechargeCelebration.amount
@@ -117,7 +190,10 @@ export const CelebrationAndVoiceOverlay: React.FC<CelebrationOverlayProps> = ({
 
   // Smooth Number Counting Animation from 0 to targetAmount
   useEffect(() => {
-    if (!activeMode || targetAmount <= 0) {
+    if (
+      (activeMode !== 'recharge_success' && activeMode !== 'wallet_credit') ||
+      targetAmount <= 0
+    ) {
       setCountedAmount(0);
       setCountedBalance(0);
       return;
@@ -148,9 +224,14 @@ export const CelebrationAndVoiceOverlay: React.FC<CelebrationOverlayProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, [activeMode, targetAmount, targetBalance]);
 
-  // Lightweight 60fps Celebratory Fireworks & Golden Confetti Canvas Effect
+  // Lightweight 60fps Celebratory Fireworks & Golden Confetti Canvas Effect (ONLY for verified SUCCESS / WALLET CREDIT)
   useEffect(() => {
-    if (!activeMode || !prefs.celebrationAnimation) return;
+    if (
+      (activeMode !== 'recharge_success' && activeMode !== 'wallet_credit') ||
+      !prefs.celebrationAnimation
+    ) {
+      return;
+    }
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -367,40 +448,65 @@ export const CelebrationAndVoiceOverlay: React.FC<CelebrationOverlayProps> = ({
     }
   };
 
+  const backdropClass =
+    activeMode === 'recharge_failed'
+      ? 'bg-gradient-to-br from-rose-950/95 via-red-950/95 to-slate-950/95'
+      : activeMode === 'recharge_pending'
+        ? 'bg-gradient-to-br from-amber-950/95 via-orange-950/95 to-slate-950/95'
+        : 'bg-gradient-to-br from-emerald-950/95 via-indigo-950/95 to-purple-950/95';
+
   return (
-    <div className="fixed inset-0 z-50 bg-gradient-to-br from-blue-950/95 via-indigo-950/95 to-purple-950/95 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
-      {/* Celebratory Fireworks & Golden Confetti Canvas */}
-      <canvas
-        ref={canvasRef}
-        className="fixed inset-0 pointer-events-none z-0"
-      />
+    <div className={`fixed inset-0 z-50 ${backdropClass} backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto`}>
+      {/* Celebratory Fireworks & Golden Confetti Canvas (Success only) */}
+      {(activeMode === 'recharge_success' || activeMode === 'wallet_credit') && (
+        <canvas
+          ref={canvasRef}
+          className="fixed inset-0 pointer-events-none z-0"
+        />
+      )}
 
-      {/* Ambient Blue & Purple Glowing Orbs + Floating Rupee Symbols */}
+      {/* Ambient Glowing Orbs + Floating Rupee Symbols */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden z-0">
-        <div className="absolute -top-20 -left-20 w-80 h-80 rounded-full bg-blue-500/25 blur-3xl animate-pulse" />
-        <div className="absolute -bottom-20 -right-20 w-80 h-80 rounded-full bg-purple-500/25 blur-3xl animate-pulse" />
-        <div className="absolute top-1/3 left-1/2 -translate-x-1/2 w-96 h-96 rounded-full bg-amber-400/15 blur-3xl" />
+        <div
+          className={`absolute -top-20 -left-20 w-80 h-80 rounded-full blur-3xl animate-pulse ${
+            activeMode === 'recharge_failed'
+              ? 'bg-rose-500/25'
+              : activeMode === 'recharge_pending'
+                ? 'bg-amber-500/25'
+                : 'bg-emerald-500/25'
+          }`}
+        />
+        <div
+          className={`absolute -bottom-20 -right-20 w-80 h-80 rounded-full blur-3xl animate-pulse ${
+            activeMode === 'recharge_failed'
+              ? 'bg-red-600/25'
+              : activeMode === 'recharge_pending'
+                ? 'bg-orange-500/25'
+                : 'bg-purple-500/25'
+          }`}
+        />
 
-        {FLOATING_RUPEE_POSITIONS.map((item, idx) => (
-          <span
-            key={idx}
-            style={{
-              left: item.left,
-              animationDelay: item.delay,
-              animationDuration: item.duration,
-            }}
-            className={`absolute bottom-8 ${item.size} font-black text-amber-300/35 animate-bounce select-none`}
-          >
-            ₹
-          </span>
-        ))}
+        {(activeMode === 'recharge_success' || activeMode === 'wallet_credit') &&
+          FLOATING_RUPEE_POSITIONS.map((item, idx) => (
+            <span
+              key={idx}
+              style={{
+                left: item.left,
+                animationDelay: item.delay,
+                animationDuration: item.duration,
+              }}
+              className={`absolute bottom-8 ${item.size} font-black text-amber-300/35 animate-bounce select-none`}
+            >
+              ₹
+            </span>
+          ))}
       </div>
 
       {/* ===================================================================== */}
       {/* MODE 1: FULL-SCREEN RECHARGE / BILL PAYMENT SUCCESSFUL ANIMATION      */}
       {/* ===================================================================== */}
       {rechargeCelebration && (
-        <div className="relative z-10 w-full max-w-md rounded-3xl bg-gradient-to-b from-slate-900/95 via-indigo-950/95 to-slate-900/95 border-2 border-amber-400/50 shadow-[0_0_60px_rgba(59,130,246,0.45)] p-5 text-white text-center space-y-4 my-auto">
+        <div className="relative z-10 w-full max-w-md rounded-3xl bg-gradient-to-b from-emerald-950/95 via-slate-900/95 to-indigo-950/95 border-2 border-emerald-400/60 shadow-[0_0_60px_rgba(16,185,129,0.45)] p-5 text-white text-center space-y-4 my-auto">
           {/* Top Bar Controls */}
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-black uppercase tracking-wider">
@@ -524,6 +630,14 @@ export const CelebrationAndVoiceOverlay: React.FC<CelebrationOverlayProps> = ({
                 {rechargeCelebration.timestamp}
               </span>
             </div>
+            {typeof rechargeCelebration.updatedWalletBalance === 'number' && (
+              <div className="flex items-center justify-between pt-1.5 border-t border-white/10">
+                <span className="text-slate-400 font-bold">Updated Wallet Balance</span>
+                <span className="font-mono font-black text-amber-300">
+                  ₹{rechargeCelebration.updatedWalletBalance.toFixed(2)}
+                </span>
+              </div>
+            )}
           </div>
 
           {receiptActionMsg && (
@@ -562,6 +676,248 @@ export const CelebrationAndVoiceOverlay: React.FC<CelebrationOverlayProps> = ({
           >
             Done · Continue to Recharge Expres
           </button>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* MODE 1B: RED RECHARGE FAILED ANIMATION & AUTO-REFUND CONFIRMATION     */}
+      {/* ===================================================================== */}
+      {!rechargeCelebration && rechargeFailedStatus && (
+        <div className="relative z-10 w-full max-w-md rounded-3xl bg-gradient-to-b from-rose-950/95 via-slate-950/95 to-red-950/95 border-2 border-rose-500/70 shadow-[0_0_60px_rgba(244,63,94,0.45)] p-5 text-white text-center space-y-4 my-auto">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-500/20 border border-rose-400/50 text-rose-200 text-[10px] font-black uppercase tracking-wider">
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>Confirmed API Failure</span>
+            </span>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => playRechargeFailedSound(prefs)}
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-rose-300 text-xs"
+                title="Replay Failure Sound"
+              >
+                <Volume2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onDismissFailed}
+                className="p-2 rounded-xl bg-white/10 hover:bg-rose-500/80 text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Animated Red Failure Ring */}
+          <div className="relative w-24 h-24 mx-auto flex items-center justify-center">
+            <div className="absolute inset-0 rounded-full bg-rose-500/35 animate-ping" />
+            <div className="absolute -inset-2 rounded-full bg-gradient-to-r from-rose-500/40 via-red-600/40 to-rose-400/40 blur-md animate-pulse" />
+            <div className="relative w-20 h-20 rounded-full bg-gradient-to-br from-rose-500 via-red-600 to-rose-700 border-4 border-rose-200 shadow-[0_0_35px_rgba(244,63,94,0.85)] flex items-center justify-center">
+              <XCircle className="w-12 h-12 text-white stroke-[2.5]" />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <h2 className="text-2xl sm:text-3xl font-black tracking-wider text-rose-300">
+              RECHARGE FAILED
+            </h2>
+            <p className="text-xs text-rose-200 font-bold">
+              {rechargeFailedStatus.serviceCategory.toUpperCase()} · ₹
+              {rechargeFailedStatus.amount.toFixed(2)}
+            </p>
+          </div>
+
+          {/* Actual Failure Reason Box */}
+          <div className="rounded-2xl bg-rose-950/75 border border-rose-400/40 p-3.5 text-left space-y-1">
+            <span className="text-[10px] font-black uppercase tracking-wider text-rose-300 block">
+              Failure Reason from Saral API
+            </span>
+            <p className="text-xs font-bold text-white leading-relaxed">
+              {rechargeFailedStatus.failureReason ||
+                'Recharge rejected by operator switch.'}
+            </p>
+          </div>
+
+          {/* Automatic Single-Refund Status Banner */}
+          {rechargeFailedStatus.refundStatus === 'refunded' && (
+            <div className="rounded-2xl bg-emerald-950/70 border border-emerald-400/45 p-3 text-left flex items-start gap-2.5">
+              <RotateCcw className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
+              <div className="space-y-0.5 text-xs">
+                <p className="font-black text-emerald-300">
+                  Wallet Auto-Refunded: +₹
+                  {(
+                    rechargeFailedStatus.refundAmount ??
+                    rechargeFailedStatus.amount
+                  ).toFixed(2)}
+                </p>
+                <p className="text-[11px] font-mono text-emerald-100">
+                  Refund Txn ID: {rechargeFailedStatus.refundTransactionId}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Transaction Metadata */}
+          <div className="rounded-2xl bg-slate-950/75 border border-rose-400/25 p-3.5 text-left space-y-2 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400 font-bold">Transaction ID</span>
+              <span className="font-mono font-black text-rose-300">
+                {rechargeFailedStatus.txnRef}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400 font-bold">Operator</span>
+              <span className="font-black text-white">
+                {rechargeFailedStatus.operatorName}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400 font-bold">Mobile / Account No.</span>
+              <span className="font-mono font-black text-amber-300">
+                {rechargeFailedStatus.targetIdentifier}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400 font-bold">Date & Time</span>
+              <span className="text-[11px] font-bold text-slate-300">
+                {rechargeFailedStatus.timestamp}
+              </span>
+            </div>
+            {typeof rechargeFailedStatus.updatedWalletBalance === 'number' && (
+              <div className="flex items-center justify-between pt-1.5 border-t border-white/10">
+                <span className="text-slate-400 font-bold">Current Wallet Balance</span>
+                <span className="font-mono font-black text-emerald-300">
+                  ₹{rechargeFailedStatus.updatedWalletBalance.toFixed(2)}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onDismissFailed}
+            className="w-full py-3 rounded-2xl bg-gradient-to-r from-rose-500 to-red-600 hover:from-rose-400 hover:to-red-500 text-white font-black text-xs shadow-lg"
+          >
+            Close · View Transaction History
+          </button>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* MODE 1C: ORANGE/AMBER RECHARGE PENDING ANIMATION + AUTO STATUS CHECK  */}
+      {/* ===================================================================== */}
+      {!rechargeCelebration && !rechargeFailedStatus && rechargePendingStatus && (
+        <div className="relative z-10 w-full max-w-md rounded-3xl bg-gradient-to-b from-amber-950/95 via-slate-950/95 to-orange-950/95 border-2 border-amber-400/70 shadow-[0_0_60px_rgba(245,158,11,0.45)] p-5 text-white text-center space-y-4 my-auto">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10px] font-black uppercase tracking-wider">
+              <Clock className="w-3.5 h-3.5 animate-spin" />
+              <span>Awaiting Operator Switch</span>
+            </span>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => playRechargePendingSound(prefs)}
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-amber-300 text-xs"
+                title="Replay Pending Notification Sound"
+              >
+                <Volume2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onDismissPending}
+                className="p-2 rounded-xl bg-white/10 hover:bg-amber-500/80 text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Animated Orange/Amber Pending Radar Ring */}
+          <div className="relative w-24 h-24 mx-auto flex items-center justify-center">
+            <div className="absolute inset-0 rounded-full bg-amber-400/35 animate-ping" />
+            <div className="absolute -inset-2 rounded-full bg-gradient-to-r from-amber-400/40 via-orange-500/40 to-yellow-400/40 blur-md animate-pulse" />
+            <div className="relative w-20 h-20 rounded-full bg-gradient-to-br from-amber-400 via-orange-500 to-amber-600 border-4 border-amber-200 shadow-[0_0_35px_rgba(245,158,11,0.85)] flex items-center justify-center">
+              <Clock className="w-11 h-11 text-slate-950 stroke-[2.5] animate-pulse" />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <h2 className="text-2xl sm:text-3xl font-black tracking-wider text-amber-300">
+              RECHARGE PENDING
+            </h2>
+            <p className="text-xs text-amber-100 font-bold">
+              ₹{rechargePendingStatus.amount.toFixed(2)} ·{' '}
+              {rechargePendingStatus.operatorName}
+            </p>
+          </div>
+
+          {/* Auto-Polling Status Indicator */}
+          <div className="rounded-2xl bg-amber-950/75 border border-amber-400/40 p-3.5 text-left space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                Auto-Checking Saral Status API
+              </span>
+              <span className="text-[10px] font-mono font-black px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200">
+                {isPollingNow ? 'Checking...' : `Next check in ${pollCountdown}s`}
+              </span>
+            </div>
+            <p className="text-xs font-bold text-amber-100 leading-relaxed">
+              {rechargePendingStatus.pendingReason}
+            </p>
+            <p className="text-[10px] text-amber-200/80 font-semibold">
+              Wallet funds are held securely — automatic refund triggers only if Saral confirms final FAILED status.
+            </p>
+          </div>
+
+          {/* Transaction Details */}
+          <div className="rounded-2xl bg-slate-950/75 border border-amber-400/25 p-3.5 text-left space-y-2 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400 font-bold">Transaction ID</span>
+              <span className="font-mono font-black text-amber-300">
+                {rechargePendingStatus.txnRef}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400 font-bold">Mobile / Account No.</span>
+              <span className="font-mono font-black text-white">
+                {rechargePendingStatus.targetIdentifier}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400 font-bold">Date & Time</span>
+              <span className="text-[11px] font-bold text-slate-300">
+                {rechargePendingStatus.timestamp}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              disabled={isPollingNow}
+              onClick={() => {
+                if (!onPollPendingStatus) return;
+                setIsPollingNow(true);
+                setPollCountdown(5);
+                Promise.resolve(onPollPendingStatus(rechargePendingStatus.txnRef)).finally(() =>
+                  setIsPollingNow(false)
+                );
+              }}
+              className="py-2.5 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isPollingNow ? 'animate-spin' : ''}`} />
+              <span>Check Status Now</span>
+            </button>
+            <button
+              type="button"
+              onClick={onDismissPending}
+              className="py-2.5 px-3 rounded-xl bg-white/15 hover:bg-white/25 text-white font-black text-xs"
+            >
+              Continue in Background
+            </button>
+          </div>
         </div>
       )}
 

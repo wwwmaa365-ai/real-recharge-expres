@@ -10,19 +10,16 @@ void main() {
     () async {
       WidgetsFlutterBinding.ensureInitialized();
 
-      // Catch all Flutter framework & rendering errors so the app never force-closes on startup
       FlutterError.onError = (FlutterErrorDetails details) {
         FlutterError.presentError(details);
         debugPrint('RechargeExpres FlutterError: ${details.exceptionAsString()}');
       };
 
-      // Catch all uncaught asynchronous platform/network/Firebase errors
       PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
         debugPrint('RechargeExpres PlatformDispatcher Error: $error\n$stack');
-        return true; // Prevent fatal native process crash
+        return true;
       };
 
-      // Gracefully render an error card instead of a red/black crash screen
       ErrorWidget.builder = (FlutterErrorDetails details) {
         return Material(
           color: const Color(0xFFF4F7FF),
@@ -106,6 +103,17 @@ class RechargeExpresApp extends StatefulWidget {
 
 class _RechargeExpresAppState extends State<RechargeExpresApp> {
   ThemeMode _themeMode = ThemeMode.light;
+  bool _showSplash = true;
+
+  @override
+  void initState() {
+    super.initState();
+    Timer(const Duration(milliseconds: 1400), () {
+      if (mounted) {
+        setState(() => _showSplash = false);
+      }
+    });
+  }
 
   void _toggleTheme() {
     setState(() {
@@ -122,9 +130,97 @@ class _RechargeExpresAppState extends State<RechargeExpresApp> {
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       themeMode: _themeMode,
-      home: CustomerHomeScreen(
-        isDarkMode: _themeMode == ThemeMode.dark,
-        onToggleTheme: _toggleTheme,
+      home: _showSplash
+          ? const RechargeExpresSplashScreen()
+          : CustomerHomeScreen(
+              isDarkMode: _themeMode == ThemeMode.dark,
+              onToggleTheme: _toggleTheme,
+            ),
+    );
+  }
+}
+
+class RechargeExpresSplashScreen extends StatelessWidget {
+  const RechargeExpresSplashScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Container(
+        width: double.infinity,
+        height: double.infinity,
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              Color(0xFF0A2E6E),
+              Color(0xFF1D4ED8),
+              Color(0xFF5B21B6),
+            ],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+        ),
+        child: SafeArea(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 84,
+                height: 84,
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(
+                    color: Colors.white.withOpacity(0.35),
+                    width: 2,
+                  ),
+                ),
+                child: const Icon(
+                  Icons.bolt_rounded,
+                  color: Color(0xFFFACC15),
+                  size: 48,
+                ),
+              ),
+              const SizedBox(height: 18),
+              const Text(
+                'Recharge Expres',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 28,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.4,
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Fast Mobile, DTH & BBPS Bill Payments',
+                style: TextStyle(
+                  color: Color(0xFFBFDBFE),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 28),
+              const SizedBox(
+                width: 28,
+                height: 28,
+                child: CircularProgressIndicator(
+                  strokeWidth: 3,
+                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                ),
+              ),
+              const SizedBox(height: 20),
+              const Text(
+                'Owner: SANJIT BADYAKAR · Live Gateway Ready',
+                style: TextStyle(
+                  color: Colors.white70,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
