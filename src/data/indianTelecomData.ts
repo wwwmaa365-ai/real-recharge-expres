@@ -1635,11 +1635,12 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Prepare assets, scaffold Android & configure build.gradle
+      - name: Prepare assets, scaffold Android & configure Kotlin / AGP / build.gradle
         run: |
           mkdir -p assets/images
           touch assets/images/.gitkeep
           cp lib/main.dart /tmp/recharge_expres_main.dart
+          rm -rf android
           flutter create . --platforms=android --org in.rechargeexpres.app --project-name recharge_expres
           cp /tmp/recharge_expres_main.dart lib/main.dart
           if ! grep -q "class MyApp" lib/main.dart; then
@@ -1658,14 +1659,63 @@ jobs:
           android.useAndroidX=true
           android.enableJetifier=true
           EOF
-          if [ -f "android/app/build.gradle" ]; then
-            sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 34/g' android/app/build.gradle
-            sed -i 's/compileSdk flutter.compileSdkVersion/compileSdk 34/g' android/app/build.gradle
-            sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 21/g' android/app/build.gradle
-            sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/g' android/app/build.gradle
-            sed -i 's/targetSdk = flutter.targetSdkVersion/targetSdk = 34/g' android/app/build.gradle
-            sed -i 's/targetSdkVersion flutter.targetSdkVersion/targetSdkVersion 34/g' android/app/build.gradle
+          if [ -f "android/settings.gradle" ]; then
+            sed -i -E 's/id "org\\.jetbrains\\.kotlin\\.android" version "[^"]+"/id "org.jetbrains.kotlin.android" version "1.9.24"/g' android/settings.gradle
+            sed -i -E 's/id "com\\.android\\.application" version "[^"]+"/id "com.android.application" version "8.3.2"/g' android/settings.gradle
           fi
+          if [ -f "android/build.gradle" ]; then
+            sed -i -E "s/ext\\.kotlin_version = '[^']+'/ext.kotlin_version = '1.9.24'/g" android/build.gradle
+          fi
+          if [ -f "android/gradle/wrapper/gradle-wrapper.properties" ]; then
+            sed -i -E 's#gradle-[0-9.]+-all\\.zip#gradle-8.4-all.zip#g' android/gradle/wrapper/gradle-wrapper.properties
+          fi
+          cat << 'EOF' > android/app/build.gradle
+          plugins {
+              id "com.android.application"
+              id "kotlin-android"
+              id "dev.flutter.flutter-gradle-plugin"
+          }
+
+          android {
+              namespace = "in.rechargeexpres.app"
+              compileSdk = 34
+              ndkVersion = flutter.ndkVersion
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
+
+              sourceSets {
+                  main.java.srcDirs += 'src/main/kotlin'
+              }
+
+              defaultConfig {
+                  applicationId = "in.rechargeexpres.app"
+                  minSdk = 21
+                  targetSdk = 34
+                  versionCode = 2
+                  versionName = "2.4.0"
+                  multiDexEnabled = true
+              }
+
+              buildTypes {
+                  release {
+                      signingConfig = signingConfigs.debug
+                      minifyEnabled = false
+                      shrinkResources = false
+                  }
+              }
+          }
+
+          flutter {
+              source = '../..'
+          }
+          EOF
 
       - name: Install Flutter dependencies
         run: flutter pub get
@@ -1782,11 +1832,12 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Prepare assets, scaffold Android & configure build.gradle
+      - name: Prepare assets, scaffold Android & configure Kotlin / AGP / build.gradle
         run: |
           mkdir -p assets/images
           touch assets/images/.gitkeep
           cp lib/main.dart /tmp/recharge_expres_main.dart
+          rm -rf android
           flutter create . --platforms=android --org in.rechargeexpres.app --project-name recharge_expres
           cp /tmp/recharge_expres_main.dart lib/main.dart
           if ! grep -q "class MyApp" lib/main.dart; then
@@ -1805,14 +1856,63 @@ jobs:
           android.useAndroidX=true
           android.enableJetifier=true
           EOF
-          if [ -f "android/app/build.gradle" ]; then
-            sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 34/g' android/app/build.gradle
-            sed -i 's/compileSdk flutter.compileSdkVersion/compileSdk 34/g' android/app/build.gradle
-            sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 21/g' android/app/build.gradle
-            sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/g' android/app/build.gradle
-            sed -i 's/targetSdk = flutter.targetSdkVersion/targetSdk = 34/g' android/app/build.gradle
-            sed -i 's/targetSdkVersion flutter.targetSdkVersion/targetSdkVersion 34/g' android/app/build.gradle
+          if [ -f "android/settings.gradle" ]; then
+            sed -i -E 's/id "org\\.jetbrains\\.kotlin\\.android" version "[^"]+"/id "org.jetbrains.kotlin.android" version "1.9.24"/g' android/settings.gradle
+            sed -i -E 's/id "com\\.android\\.application" version "[^"]+"/id "com.android.application" version "8.3.2"/g' android/settings.gradle
           fi
+          if [ -f "android/build.gradle" ]; then
+            sed -i -E "s/ext\\.kotlin_version = '[^']+'/ext.kotlin_version = '1.9.24'/g" android/build.gradle
+          fi
+          if [ -f "android/gradle/wrapper/gradle-wrapper.properties" ]; then
+            sed -i -E 's#gradle-[0-9.]+-all\\.zip#gradle-8.4-all.zip#g' android/gradle/wrapper/gradle-wrapper.properties
+          fi
+          cat << 'EOF' > android/app/build.gradle
+          plugins {
+              id "com.android.application"
+              id "kotlin-android"
+              id "dev.flutter.flutter-gradle-plugin"
+          }
+
+          android {
+              namespace = "in.rechargeexpres.app"
+              compileSdk = 34
+              ndkVersion = flutter.ndkVersion
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
+
+              sourceSets {
+                  main.java.srcDirs += 'src/main/kotlin'
+              }
+
+              defaultConfig {
+                  applicationId = "in.rechargeexpres.app"
+                  minSdk = 21
+                  targetSdk = 34
+                  versionCode = 2
+                  versionName = "2.4.0"
+                  multiDexEnabled = true
+              }
+
+              buildTypes {
+                  release {
+                      signingConfig = signingConfigs.debug
+                      minifyEnabled = false
+                      shrinkResources = false
+                  }
+              }
+          }
+
+          flutter {
+              source = '../..'
+          }
+          EOF
 
       - name: Install Flutter dependencies
         run: flutter pub get
