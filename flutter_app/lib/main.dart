@@ -12,8 +12,11 @@ void main() {
   runApp(const RechargeExpresApp());
 }
 
-/// Alias for default Flutter widget_test.dart scaffolding (`MyApp`)
-typedef MyApp = RechargeExpresApp;
+/// Real class named `MyApp` so any default Flutter `test/widget_test.dart`
+/// calling `await tester.pumpWidget(const MyApp());` compiles cleanly.
+class MyApp extends RechargeExpresApp {
+  const MyApp({super.key});
+}
 
 class RechargeExpresApp extends StatefulWidget {
   const RechargeExpresApp({super.key});

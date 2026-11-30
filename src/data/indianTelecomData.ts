@@ -1525,8 +1525,11 @@ void main() {
   runApp(const RechargeExpresApp());
 }
 
-/// Alias for default Flutter widget_test.dart scaffolding (\`MyApp\`)
-typedef MyApp = RechargeExpresApp;
+/// Real class named \`MyApp\` so any default Flutter \`test/widget_test.dart\`
+/// calling \`await tester.pumpWidget(const MyApp());\` compiles cleanly.
+class MyApp extends RechargeExpresApp {
+  const MyApp({super.key});
+}
 
 class RechargeExpresApp extends StatelessWidget {
   const RechargeExpresApp({super.key});
@@ -1632,15 +1635,16 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Prepare assets and scaffold Android native project
+      - name: Prepare assets, scaffold Android & configure build.gradle
         run: |
           mkdir -p assets/images
           touch assets/images/.gitkeep
           cp lib/main.dart /tmp/recharge_expres_main.dart
-          if [ ! -d "android" ]; then
-            flutter create . --platforms=android --org in.rechargeexpres.app --project-name recharge_expres
-          fi
+          flutter create . --platforms=android --org in.rechargeexpres.app --project-name recharge_expres
           cp /tmp/recharge_expres_main.dart lib/main.dart
+          if ! grep -q "class MyApp" lib/main.dart; then
+            printf '\\nclass MyApp extends RechargeExpresApp {\\n  const MyApp({super.key});\\n}\\n' >> lib/main.dart
+          fi
           rm -rf test
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
@@ -1649,38 +1653,93 @@ jobs:
               sed -i '/<manifest/a \\    <uses-permission android:name="android.permission.INTERNET"/>\\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\\n    <uses-permission android:name="android.permission.CAMERA"/>' "$MANIFEST"
             fi
           fi
+          cat << 'EOF' > android/gradle.properties
+          org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=2G -XX:+HeapDumpOnOutOfMemoryError
+          android.useAndroidX=true
+          android.enableJetifier=true
+          EOF
+          if [ -f "android/app/build.gradle" ]; then
+            sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 34/g' android/app/build.gradle
+            sed -i 's/compileSdk flutter.compileSdkVersion/compileSdk 34/g' android/app/build.gradle
+            sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 21/g' android/app/build.gradle
+            sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/g' android/app/build.gradle
+            sed -i 's/targetSdk = flutter.targetSdkVersion/targetSdk = 34/g' android/app/build.gradle
+            sed -i 's/targetSdkVersion flutter.targetSdkVersion/targetSdkVersion 34/g' android/app/build.gradle
+          fi
 
       - name: Install Flutter dependencies
         run: flutter pub get
 
-      - name: Clean generated widget test and run Dart static analysis
+      - name: Run Dart static analysis on lib
         run: |
           rm -rf test
           flutter analyze lib --no-fatal-infos --no-fatal-warnings
 
-      - name: Build Universal Android Release APK (app-release.apk)
-        run: flutter build apk --release
-
-      - name: Build ABI-Split Android Release APKs (arm64-v8a, armeabi-v7a, x86_64)
-        run: flutter build apk --release --split-per-abi
-
-      - name: Copy Universal APK with friendly filename
+      - name: Build Universal & ABI-Split Android Release APKs
         run: |
-          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/RechargeExpres-v2.4.0-universal-release.apk
-          ls -lh build/app/outputs/flutter-apk/*.apk
+          mkdir -p dist_apks
+          flutter build apk --release --no-shrink
+          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/RechargeExpres-v2.4.0-universal-release.apk
+          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/app-release.apk
+          flutter build apk --release --split-per-abi --no-shrink
+          cp build/app/outputs/flutter-apk/app-*-release.apk dist_apks/
+          cp dist_apks/*.apk build/app/outputs/flutter-apk/
+          ls -lh dist_apks/*.apk
 
       - name: Upload Android APK Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: recharge-expres-android-apk
-          path: |
-            flutter_app/build/app/outputs/flutter-apk/RechargeExpres-v2.4.0-universal-release.apk
-            flutter_app/build/app/outputs/flutter-apk/app-release.apk
-            flutter_app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-            flutter_app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
-            flutter_app/build/app/outputs/flutter-apk/app-x86_64-release.apk
+          path: flutter_app/dist_apks/*.apk
           if-no-files-found: error
           retention-days: 30`,
+  },
+  {
+    path: 'flutter_app/android/app/build.gradle',
+    language: 'groovy',
+    description:
+      'Android App Module Gradle Config (compileSdk 34, minSdk 21, Java 17, multiDexEnabled, release shrink/minify disabled for reliable APK builds)',
+    content: `plugins {
+    id "com.android.application"
+    id "kotlin-android"
+    id "dev.flutter.flutter-gradle-plugin"
+}
+
+android {
+    namespace = "in.rechargeexpres.app"
+    compileSdk = 34
+    ndkVersion = flutter.ndkVersion
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    defaultConfig {
+        applicationId = "in.rechargeexpres.app"
+        minSdk = 21
+        targetSdk = 34
+        versionCode = 2
+        versionName = "2.4.0"
+        multiDexEnabled = true
+    }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.debug
+            minifyEnabled = false
+            shrinkResources = false
+        }
+    }
+}
+
+flutter {
+    source = '../..'
+}`,
   },
   {
     path: '.github/workflows/android-aab.yml',
@@ -1723,15 +1782,16 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Prepare assets and scaffold Android native project
+      - name: Prepare assets, scaffold Android & configure build.gradle
         run: |
           mkdir -p assets/images
           touch assets/images/.gitkeep
           cp lib/main.dart /tmp/recharge_expres_main.dart
-          if [ ! -d "android" ]; then
-            flutter create . --platforms=android --org in.rechargeexpres.app --project-name recharge_expres
-          fi
+          flutter create . --platforms=android --org in.rechargeexpres.app --project-name recharge_expres
           cp /tmp/recharge_expres_main.dart lib/main.dart
+          if ! grep -q "class MyApp" lib/main.dart; then
+            printf '\\nclass MyApp extends RechargeExpresApp {\\n  const MyApp({super.key});\\n}\\n' >> lib/main.dart
+          fi
           rm -rf test
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
@@ -1740,12 +1800,25 @@ jobs:
               sed -i '/<manifest/a \\    <uses-permission android:name="android.permission.INTERNET"/>\\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\\n    <uses-permission android:name="android.permission.CAMERA"/>' "$MANIFEST"
             fi
           fi
+          cat << 'EOF' > android/gradle.properties
+          org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=2G -XX:+HeapDumpOnOutOfMemoryError
+          android.useAndroidX=true
+          android.enableJetifier=true
+          EOF
+          if [ -f "android/app/build.gradle" ]; then
+            sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 34/g' android/app/build.gradle
+            sed -i 's/compileSdk flutter.compileSdkVersion/compileSdk 34/g' android/app/build.gradle
+            sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 21/g' android/app/build.gradle
+            sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/g' android/app/build.gradle
+            sed -i 's/targetSdk = flutter.targetSdkVersion/targetSdk = 34/g' android/app/build.gradle
+            sed -i 's/targetSdkVersion flutter.targetSdkVersion/targetSdkVersion 34/g' android/app/build.gradle
+          fi
 
       - name: Install Flutter dependencies
         run: flutter pub get
 
       - name: Build Android AppBundle (AAB)
-        run: flutter build appbundle --release
+        run: flutter build appbundle --release --no-shrink
 
       - name: Upload AAB Artifact
         uses: actions/upload-artifact@v4
