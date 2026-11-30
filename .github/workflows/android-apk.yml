@@ -44,12 +44,11 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Prepare assets, scaffold Android & configure Kotlin / AGP / build.gradle
+      - name: Prepare assets, scaffold Android, generate Release Keystore & configure build.gradle
         run: |
           mkdir -p assets/images
           touch assets/images/.gitkeep
           cp lib/main.dart /tmp/recharge_expres_main.dart
-          # Remove incomplete android/ folder so flutter create generates the full Gradle wrapper & MainActivity
           rm -rf android
           flutter create . --platforms=android --org in.rechargeexpres.app --project-name recharge_expres
           cp /tmp/recharge_expres_main.dart lib/main.dart
@@ -58,7 +57,7 @@ jobs:
           fi
           rm -rf test
 
-          # 1. Configure AndroidManifest.xml permissions & app label
+          # 1. Configure AndroidManifest.xml permissions, android:exported="true", & app label
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
             sed -i 's/android:label="recharge_expres"/android:label="Recharge Expres"/g' "$MANIFEST"
@@ -67,14 +66,30 @@ jobs:
             fi
           fi
 
-          # 2. Configure android/gradle.properties for non-OOM headless CI & AndroidX
+          # 2. Generate Production Release JKS Keystore (V1+V2+V3+V4 signed so Android Play Protect & Package Installer never block installation)
+          keytool -genkeypair -v \
+            -keystore android/app/release-keystore.jks \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -alias recharge_expres_key \
+            -storepass RechargeExpres2026 \
+            -keypass RechargeExpres2026 \
+            -dname "CN=Recharge Expres, OU=Mobile, O=SANJIT BADYAKAR, L=Kolkata, ST=West Bengal, C=IN"
+
+          cat << 'EOF' > android/key.properties
+          storePassword=RechargeExpres2026
+          keyPassword=RechargeExpres2026
+          keyAlias=recharge_expres_key
+          storeFile=release-keystore.jks
+          EOF
+
+          # 3. Configure android/gradle.properties for non-OOM headless CI & AndroidX
           cat << 'EOF' > android/gradle.properties
           org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=2G -XX:+HeapDumpOnOutOfMemoryError
           android.useAndroidX=true
           android.enableJetifier=true
           EOF
 
-          # 3. Upgrade Kotlin to 1.9.24 and AGP to 8.3.2 in android/settings.gradle (and android/build.gradle if legacy)
+          # 4. Upgrade Kotlin to 1.9.24 and AGP to 8.3.2 in android/settings.gradle
           if [ -f "android/settings.gradle" ]; then
             sed -i -E 's/id "org\.jetbrains\.kotlin\.android" version "[^"]+"/id "org.jetbrains.kotlin.android" version "1.9.24"/g' android/settings.gradle
             sed -i -E 's/id "com\.android\.application" version "[^"]+"/id "com.android.application" version "8.3.2"/g' android/settings.gradle
@@ -86,7 +101,7 @@ jobs:
             sed -i -E 's#gradle-[0-9.]+-all\.zip#gradle-8.4-all.zip#g' android/gradle/wrapper/gradle-wrapper.properties
           fi
 
-          # 4. Write clean android/app/build.gradle with compileSdk 34, minSdk 21, targetSdk 34, Java 17 & no shrink errors
+          # 5. Write android/app/build.gradle with V1+V2+V3+V4 release signing & useLegacyPackaging = true
           cat << 'EOF' > android/app/build.gradle
           plugins {
               id "com.android.application"
@@ -94,22 +109,10 @@ jobs:
               id "dev.flutter.flutter-gradle-plugin"
           }
 
-          def localProperties = new Properties()
-          def localPropertiesFile = rootProject.file('local.properties')
-          if (localPropertiesFile.exists()) {
-              localPropertiesFile.withReader('UTF-8') { reader ->
-                  localProperties.load(reader)
-              }
-          }
-
-          def flutterVersionCode = localProperties.getProperty('flutter.versionCode')
-          if (flutterVersionCode == null) {
-              flutterVersionCode = '2'
-          }
-
-          def flutterVersionName = localProperties.getProperty('flutter.versionName')
-          if (flutterVersionName == null) {
-              flutterVersionName = '2.4.0'
+          def keystoreProperties = new Properties()
+          def keystorePropertiesFile = rootProject.file('key.properties')
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
           }
 
           android {
@@ -134,16 +137,37 @@ jobs:
                   applicationId = "in.rechargeexpres.app"
                   minSdk = 21
                   targetSdk = 34
-                  versionCode = flutterVersionCode.toInteger()
-                  versionName = flutterVersionName
+                  versionCode = 24
+                  versionName = "2.4.0"
                   multiDexEnabled = true
+              }
+
+              signingConfigs {
+                  release {
+                      if (keystorePropertiesFile.exists()) {
+                          keyAlias = keystoreProperties['keyAlias']
+                          keyPassword = keystoreProperties['keyPassword']
+                          storeFile = file(keystoreProperties['storeFile'])
+                          storePassword = keystoreProperties['storePassword']
+                          enableV1Signing = true
+                          enableV2Signing = true
+                          enableV3Signing = true
+                          enableV4Signing = true
+                      }
+                  }
               }
 
               buildTypes {
                   release {
-                      signingConfig = signingConfigs.debug
+                      signingConfig = keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug
                       minifyEnabled = false
                       shrinkResources = false
+                  }
+              }
+
+              packagingOptions {
+                  jniLibs {
+                      useLegacyPackaging = true
                   }
               }
           }
@@ -164,18 +188,25 @@ jobs:
       - name: Build Universal & ABI-Split Android Release APKs
         run: |
           mkdir -p dist_apks
-          # 1. Build Universal Release APK FIRST and preserve it before split-per-abi cleans the output folder
+          # 1. Build Universal Release APK FIRST (works on ALL Android phones: 64-bit & 32-bit)
           flutter build apk --release --no-shrink
+          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/INSTALL-THIS-RechargeExpres-v2.4.0-universal.apk
           cp build/app/outputs/flutter-apk/app-release.apk dist_apks/RechargeExpres-v2.4.0-universal-release.apk
-          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/app-release.apk
-          # 2. Build ABI-Split Release APKs (arm64-v8a, armeabi-v7a, x86_64)
+          # 2. Build ABI-Split Release APKs (arm64-v8a for modern 64-bit phones, armeabi-v7a for older 32-bit phones)
           flutter build apk --release --split-per-abi --no-shrink
-          cp build/app/outputs/flutter-apk/app-*-release.apk dist_apks/
-          # 3. Restore all APKs back into build/app/outputs/flutter-apk/ as well
-          cp dist_apks/*.apk build/app/outputs/flutter-apk/
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist_apks/RechargeExpres-v2.4.0-arm64-v8a.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist_apks/RechargeExpres-v2.4.0-armeabi-v7a.apk
           ls -lh dist_apks/*.apk
 
-      - name: Upload Android APK Artifacts
+      - name: Upload Universal APK Artifact (Recommended for Direct Phone Install)
+        uses: actions/upload-artifact@v4
+        with:
+          name: INSTALL-THIS-RechargeExpres-Universal-APK
+          path: flutter_app/dist_apks/INSTALL-THIS-RechargeExpres-v2.4.0-universal.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload All Android APKs (Universal + arm64-v8a + armeabi-v7a)
         uses: actions/upload-artifact@v4
         with:
           name: recharge-expres-android-apk

@@ -1635,7 +1635,7 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Prepare assets, scaffold Android & configure Kotlin / AGP / build.gradle
+      - name: Prepare assets, scaffold Android, generate Release Keystore & configure build.gradle
         run: |
           mkdir -p assets/images
           touch assets/images/.gitkeep
@@ -1654,6 +1654,19 @@ jobs:
               sed -i '/<manifest/a \\    <uses-permission android:name="android.permission.INTERNET"/>\\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\\n    <uses-permission android:name="android.permission.CAMERA"/>' "$MANIFEST"
             fi
           fi
+          keytool -genkeypair -v \\
+            -keystore android/app/release-keystore.jks \\
+            -keyalg RSA -keysize 2048 -validity 10000 \\
+            -alias recharge_expres_key \\
+            -storepass RechargeExpres2026 \\
+            -keypass RechargeExpres2026 \\
+            -dname "CN=Recharge Expres, OU=Mobile, O=SANJIT BADYAKAR, L=Kolkata, ST=West Bengal, C=IN"
+          cat << 'EOF' > android/key.properties
+          storePassword=RechargeExpres2026
+          keyPassword=RechargeExpres2026
+          keyAlias=recharge_expres_key
+          storeFile=release-keystore.jks
+          EOF
           cat << 'EOF' > android/gradle.properties
           org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=2G -XX:+HeapDumpOnOutOfMemoryError
           android.useAndroidX=true
@@ -1674,6 +1687,12 @@ jobs:
               id "com.android.application"
               id "kotlin-android"
               id "dev.flutter.flutter-gradle-plugin"
+          }
+
+          def keystoreProperties = new Properties()
+          def keystorePropertiesFile = rootProject.file('key.properties')
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
           }
 
           android {
@@ -1698,16 +1717,37 @@ jobs:
                   applicationId = "in.rechargeexpres.app"
                   minSdk = 21
                   targetSdk = 34
-                  versionCode = 2
+                  versionCode = 24
                   versionName = "2.4.0"
                   multiDexEnabled = true
               }
 
+              signingConfigs {
+                  release {
+                      if (keystorePropertiesFile.exists()) {
+                          keyAlias = keystoreProperties['keyAlias']
+                          keyPassword = keystoreProperties['keyPassword']
+                          storeFile = file(keystoreProperties['storeFile'])
+                          storePassword = keystoreProperties['storePassword']
+                          enableV1Signing = true
+                          enableV2Signing = true
+                          enableV3Signing = true
+                          enableV4Signing = true
+                      }
+                  }
+              }
+
               buildTypes {
                   release {
-                      signingConfig = signingConfigs.debug
+                      signingConfig = keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug
                       minifyEnabled = false
                       shrinkResources = false
+                  }
+              }
+
+              packagingOptions {
+                  jniLibs {
+                      useLegacyPackaging = true
                   }
               }
           }
@@ -1729,14 +1769,22 @@ jobs:
         run: |
           mkdir -p dist_apks
           flutter build apk --release --no-shrink
+          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/INSTALL-THIS-RechargeExpres-v2.4.0-universal.apk
           cp build/app/outputs/flutter-apk/app-release.apk dist_apks/RechargeExpres-v2.4.0-universal-release.apk
-          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/app-release.apk
           flutter build apk --release --split-per-abi --no-shrink
-          cp build/app/outputs/flutter-apk/app-*-release.apk dist_apks/
-          cp dist_apks/*.apk build/app/outputs/flutter-apk/
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist_apks/RechargeExpres-v2.4.0-arm64-v8a.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist_apks/RechargeExpres-v2.4.0-armeabi-v7a.apk
           ls -lh dist_apks/*.apk
 
-      - name: Upload Android APK Artifacts
+      - name: Upload Universal APK Artifact (Recommended for Direct Phone Install)
+        uses: actions/upload-artifact@v4
+        with:
+          name: INSTALL-THIS-RechargeExpres-Universal-APK
+          path: flutter_app/dist_apks/INSTALL-THIS-RechargeExpres-v2.4.0-universal.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload All Android APKs (Universal + arm64-v8a + armeabi-v7a)
         uses: actions/upload-artifact@v4
         with:
           name: recharge-expres-android-apk
@@ -1748,11 +1796,17 @@ jobs:
     path: 'flutter_app/android/app/build.gradle',
     language: 'groovy',
     description:
-      'Android App Module Gradle Config (compileSdk 34, minSdk 21, Java 17, multiDexEnabled, release shrink/minify disabled for reliable APK builds)',
+      'Android App Module Gradle Config (compileSdk 34, minSdk 21, V1+V2+V3+V4 Release Keystore Signing & JNI Legacy Packaging)',
     content: `plugins {
     id "com.android.application"
     id "kotlin-android"
     id "dev.flutter.flutter-gradle-plugin"
+}
+
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file('key.properties')
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
 }
 
 android {
@@ -1773,16 +1827,37 @@ android {
         applicationId = "in.rechargeexpres.app"
         minSdk = 21
         targetSdk = 34
-        versionCode = 2
+        versionCode = 24
         versionName = "2.4.0"
         multiDexEnabled = true
     }
 
+    signingConfigs {
+        release {
+            if (keystorePropertiesFile.exists()) {
+                keyAlias = keystoreProperties['keyAlias']
+                keyPassword = keystoreProperties['keyPassword']
+                storeFile = file(keystoreProperties['storeFile'])
+                storePassword = keystoreProperties['storePassword']
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig = signingConfigs.debug
+            signingConfig = keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug
             minifyEnabled = false
             shrinkResources = false
+        }
+    }
+
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
 }
