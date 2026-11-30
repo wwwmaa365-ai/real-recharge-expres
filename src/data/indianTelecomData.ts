@@ -1635,25 +1635,66 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Prepare assets, scaffold Android, generate Release Keystore & configure build.gradle
+      - name: Prepare assets, scaffold com.recharge.expresdev, fix MainActivity & AndroidManifest.xml
         run: |
           mkdir -p assets/images
           touch assets/images/.gitkeep
           cp lib/main.dart /tmp/recharge_expres_main.dart
           rm -rf android
-          flutter create . --platforms=android --org in.rechargeexpres.app --project-name recharge_expres
+          flutter create . --platforms=android --org com.recharge --project-name expresdev
           cp /tmp/recharge_expres_main.dart lib/main.dart
           if ! grep -q "class MyApp" lib/main.dart; then
             printf '\\nclass MyApp extends RechargeExpresApp {\\n  const MyApp({super.key});\\n}\\n' >> lib/main.dart
           fi
           rm -rf test
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ]; then
-            sed -i 's/android:label="recharge_expres"/android:label="Recharge Expres"/g' "$MANIFEST"
-            if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
-              sed -i '/<manifest/a \\    <uses-permission android:name="android.permission.INTERNET"/>\\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\\n    <uses-permission android:name="android.permission.CAMERA"/>' "$MANIFEST"
-            fi
-          fi
+          mkdir -p android/app/src/main/kotlin/com/recharge/expresdev
+          cat << 'EOF' > android/app/src/main/kotlin/com/recharge/expresdev/MainActivity.kt
+          package com.recharge.expresdev
+
+          import io.flutter.embedding.android.FlutterActivity
+
+          class MainActivity : FlutterActivity()
+          EOF
+          cat << 'EOF' > android/app/src/main/AndroidManifest.xml
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.CAMERA" />
+
+              <application
+                  android:label="Recharge Expres"
+                  android:name="\${applicationName}"
+                  android:icon="@mipmap/ic_launcher"
+                  android:usesCleartextTraffic="true"
+                  android:enableOnBackInvokedCallback="true">
+                  <activity
+                      android:name="com.recharge.expresdev.MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTop"
+                      android:taskAffinity=""
+                      android:theme="@style/LaunchTheme"
+                      android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+                      android:hardwareAccelerated="true"
+                      android:windowSoftInputMode="adjustResize">
+                      <meta-data
+                        android:name="io.flutter.embedding.android.NormalTheme"
+                        android:resource="@style/NormalTheme"
+                        />
+                      <meta-data
+                        android:name="io.flutter.embedding.android.EnableImpeller"
+                        android:value="false"
+                        />
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+                  <meta-data
+                      android:name="flutterEmbedding"
+                      android:value="2" />
+              </application>
+          </manifest>
+          EOF
           keytool -genkeypair -v \\
             -keystore android/app/release-keystore.jks \\
             -keyalg RSA -keysize 2048 -validity 10000 \\
@@ -1696,7 +1737,7 @@ jobs:
           }
 
           android {
-              namespace = "in.rechargeexpres.app"
+              namespace = "com.recharge.expresdev"
               compileSdk = 34
               ndkVersion = flutter.ndkVersion
 
@@ -1714,11 +1755,11 @@ jobs:
               }
 
               defaultConfig {
-                  applicationId = "in.rechargeexpres.app"
+                  applicationId = "com.recharge.expresdev"
                   minSdk = 21
                   targetSdk = 34
-                  versionCode = 24
-                  versionName = "2.4.0"
+                  versionCode = 25
+                  versionName = "2.5.0"
                   multiDexEnabled = true
               }
 
@@ -1765,22 +1806,22 @@ jobs:
           rm -rf test
           flutter analyze lib --no-fatal-infos --no-fatal-warnings
 
-      - name: Build Universal & ABI-Split Android Release APKs
+      - name: Build Universal & ABI-Split Android Release APKs (com.recharge.expresdev)
         run: |
           mkdir -p dist_apks
           flutter build apk --release --no-shrink
-          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/INSTALL-THIS-RechargeExpres-v2.4.0-universal.apk
-          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/RechargeExpres-v2.4.0-universal-release.apk
+          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/INSTALL-THIS-RechargeExpres-v2.5.0-universal.apk
+          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/RechargeExpres-v2.5.0-universal-release.apk
           flutter build apk --release --split-per-abi --no-shrink
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist_apks/RechargeExpres-v2.4.0-arm64-v8a.apk
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist_apks/RechargeExpres-v2.4.0-armeabi-v7a.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist_apks/RechargeExpres-v2.5.0-arm64-v8a.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist_apks/RechargeExpres-v2.5.0-armeabi-v7a.apk
           ls -lh dist_apks/*.apk
 
       - name: Upload Universal APK Artifact (Recommended for Direct Phone Install)
         uses: actions/upload-artifact@v4
         with:
           name: INSTALL-THIS-RechargeExpres-Universal-APK
-          path: flutter_app/dist_apks/INSTALL-THIS-RechargeExpres-v2.4.0-universal.apk
+          path: flutter_app/dist_apks/INSTALL-THIS-RechargeExpres-v2.5.0-universal.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -1796,7 +1837,7 @@ jobs:
     path: 'flutter_app/android/app/build.gradle',
     language: 'groovy',
     description:
-      'Android App Module Gradle Config (compileSdk 34, minSdk 21, V1+V2+V3+V4 Release Keystore Signing & JNI Legacy Packaging)',
+      'Android App Module Gradle Config (package com.recharge.expresdev, compileSdk 34, minSdk 21, V1+V2+V3+V4 Release Keystore Signing)',
     content: `plugins {
     id "com.android.application"
     id "kotlin-android"
@@ -1810,7 +1851,7 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace = "in.rechargeexpres.app"
+    namespace = "com.recharge.expresdev"
     compileSdk = 34
     ndkVersion = flutter.ndkVersion
 
@@ -1824,11 +1865,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "in.rechargeexpres.app"
+        applicationId = "com.recharge.expresdev"
         minSdk = 21
         targetSdk = 34
-        versionCode = 24
-        versionName = "2.4.0"
+        versionCode = 25
+        versionName = "2.5.0"
         multiDexEnabled = true
     }
 

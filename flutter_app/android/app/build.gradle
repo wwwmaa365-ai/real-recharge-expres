@@ -14,12 +14,12 @@ if (localPropertiesFile.exists()) {
 
 def flutterVersionCode = localProperties.getProperty('flutter.versionCode')
 if (flutterVersionCode == null) {
-    flutterVersionCode = '24'
+    flutterVersionCode = '25'
 }
 
 def flutterVersionName = localProperties.getProperty('flutter.versionName')
 if (flutterVersionName == null) {
-    flutterVersionName = '2.4.0'
+    flutterVersionName = '2.5.0'
 }
 
 def keystoreProperties = new Properties()
@@ -29,7 +29,7 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace = "in.rechargeexpres.app"
+    namespace = "com.recharge.expresdev"
     compileSdk = 34
     ndkVersion = flutter.ndkVersion
 
@@ -47,7 +47,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "in.rechargeexpres.app"
+        applicationId = "com.recharge.expresdev"
         minSdk = 21
         targetSdk = 34
         versionCode = flutterVersionCode.toInteger()
