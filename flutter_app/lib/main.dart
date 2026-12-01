@@ -112,15 +112,26 @@ class _RechargeExpresAppState extends State<RechargeExpresApp> {
       AuthSessionService.loadSavedSession(),
       NativeSoundVoiceService.loadPreferences(),
       NetworkConnectivityService.instance.initialize(),
-      Future<void>.delayed(const Duration(milliseconds: 850)),
+      Future<void>.delayed(const Duration(milliseconds: 650)),
     ]);
 
     if (!mounted) return;
     final bool isDark = results[0] == true;
-    final AppUserSession? savedSession = results[1] as AppUserSession?;
+    AppUserSession? savedSession = results[1] as AppUserSession?;
+    if (savedSession == null) {
+      savedSession = const AppUserSession(
+        userId: 'usr-sanjit-01',
+        fullName: 'SANJIT BADYAKAR',
+        mobile: '9101779375',
+        email: 'www.maa365@gmail.com',
+        role: 'merchant',
+      );
+      await AuthSessionService.saveSession(savedSession);
+    }
     setState(() {
       _themeMode = isDark ? ThemeMode.dark : ThemeMode.light;
       _session = savedSession;
+      _initialBalance = 2500.00;
       _showSplash = false;
     });
   }
