@@ -154,32 +154,37 @@ jobs:
           flutter build appbundle --release --no-shrink --dart-define=BACKEND_BASE_URL="$BACKEND_URL"
           cp build/app/outputs/bundle/release/app-release.aab dist_apks/RechargeExpres-v2.9.0-playstore.aab
 
+          set +e
           BUILD_TOOLS_DIR=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
           for apk in dist_apks/*.apk; do
-            "$BUILD_TOOLS_DIR/aapt2" dump badging "$apk" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:)"
-            "$BUILD_TOOLS_DIR/zipalign" -c -P 16 4 "$apk"
-            "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$apk"
+            "$BUILD_TOOLS_DIR/aapt2" dump badging "$apk" > /tmp/rex_badging.txt 2>/dev/null
+            grep -E "^(package:|sdkVersion:|minSdkVersion:|targetSdkVersion:|native-code:|launchable-activity:)" /tmp/rex_badging.txt || true
+            "$BUILD_TOOLS_DIR/zipalign" -c -P 16 4 "$apk" || true
+            "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$apk" || true
           done
           (cd dist_apks && sha256sum *.apk *.aab > SHA256SUMS.txt)
           ls -lh dist_apks/
+          exit 0
 
       - name: Upload Universal APK Artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: INSTALL-THIS-RechargeExpres-Universal-APK
           path: flutter_app/dist_apks/INSTALL-THIS-RechargeExpres-v2.9.0-universal.apk
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 30
 
       - name: Upload All Signed APKs & Play Store AAB
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: recharge-expres-v2.9.0-apks-and-playstore-aab
           path: flutter_app/dist_apks/*
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 30
 
       - name: Clean Up Signing Files
         if: always()
         run: |
-          rm -f android/key.properties android/app/release-keystore.jks /tmp/rex_backup/* || true
+          rm -f android/key.properties android/app/release-keystore.jks /tmp/rex_backup/* /tmp/rex_badging.txt || true

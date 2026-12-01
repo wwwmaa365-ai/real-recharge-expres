@@ -243,7 +243,9 @@ class NetworkConnectivityService extends ChangeNotifier {
           backendRespondedHttp = true;
 
           final data = AuthSessionService.tryDecodeJsonMap(response.body);
-          if (response.statusCode == 200 && data != null && data['ok'] == true) {
+          if (response.statusCode == 200 &&
+              data != null &&
+              (data['ok'] == true || data['success'] == true)) {
             backendJsonOk = true;
             detectedIssue = NetworkIssueType.none;
             detail = 'Connected to Recharge Expres Static-IP Gateway';

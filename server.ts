@@ -4683,15 +4683,26 @@ async function startServer() {
   app.get('/api/mobile-auth/health', (_req: Request, res: Response) => {
     const egressCfg = getStaticEgressConfig();
     res.json({
+      ok: true,
       success: true,
       appName: 'Recharge Expres',
       packageName: 'com.recharge.expresdev',
-      apiVersion: '2.8.0',
+      apiVersion: '2.9.0',
       saralGatewayConfigured: Boolean(getSaralApiKey() && getSaralPin()),
       bearerAuthSupported: true,
       staticEgressMode: egressCfg.mode,
       serverTime: new Date().toISOString(),
     });
+  });
+
+  app.get('/api/github-workflow/build-apk-yml', (_req: Request, res: Response) => {
+    try {
+      const ymlPath = path.resolve(process.cwd(), '.github/workflows/build-apk.yml');
+      const content = fs.readFileSync(ymlPath, 'utf8');
+      res.json({ ok: true, path: '.github/workflows/build-apk.yml', content });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
   });
 
   app.post('/api/mobile-auth/register', (req: Request, res: Response) => {

@@ -2858,6 +2858,39 @@ export default function App() {
 
           <div className="flex items-center gap-1.5">
             <button
+              onClick={async () => {
+                try {
+                  const res = await fetch('/api/github-workflow/build-apk-yml');
+                  const data = await res.json();
+                  if (data?.ok && data?.content) {
+                    await navigator.clipboard.writeText(data.content);
+                    setCopiedCode(true);
+                    setTimeout(() => setCopiedCode(false), 2500);
+                    return;
+                  }
+                } catch {
+                  // Fallback
+                }
+                const apkFile = FLUTTER_SOURCE_FILES.find(
+                  (f) => f.path === '.github/workflows/android-apk.yml'
+                );
+                if (apkFile) {
+                  await navigator.clipboard.writeText(apkFile.content);
+                  setCopiedCode(true);
+                  setTimeout(() => setCopiedCode(false), 2500);
+                }
+              }}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-black shadow-sm cursor-pointer"
+              title="Copy Fixed .github/workflows/build-apk.yml"
+            >
+              {copiedCode ? (
+                <Check className="w-3.5 h-3.5" />
+              ) : (
+                <GitBranch className="w-3.5 h-3.5" />
+              )}
+              <span>{copiedCode ? 'Copied build-apk.yml!' : 'Copy Fixed YAML'}</span>
+            </button>
+            <button
               onClick={() => setShowMockupReferenceModal(true)}
               className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-purple-50 dark:bg-purple-950/60 hover:bg-purple-100 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 text-xs font-bold"
               title="View 6-Screen Design Reference"
@@ -6446,7 +6479,19 @@ export default function App() {
                 View android-apk.yml
               </button>
               <button
-                onClick={() => {
+                onClick={async () => {
+                  try {
+                    const res = await fetch('/api/github-workflow/build-apk-yml');
+                    const data = await res.json();
+                    if (data?.ok && data?.content) {
+                      await navigator.clipboard.writeText(data.content);
+                      setCopiedCode(true);
+                      setTimeout(() => setCopiedCode(false), 2500);
+                      return;
+                    }
+                  } catch {
+                    // Fallback
+                  }
                   const apkFile = FLUTTER_SOURCE_FILES.find(
                     (f) => f.path === '.github/workflows/android-apk.yml'
                   );
@@ -6463,7 +6508,7 @@ export default function App() {
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
-                <span>{copiedCode ? 'Copied APK Workflow!' : 'Copy APK Workflow YAML'}</span>
+                <span>{copiedCode ? 'Copied Fixed build-apk.yml!' : 'Copy Fixed build-apk.yml'}</span>
               </button>
             </div>
           </div>
