@@ -1221,7 +1221,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             _buildPreviewScreenJumpStrip(),
             // Non-blocking Offline Banner (only renders when truly offline)
             NoInternetConnectionBanner(
-              onRestored: () {
+              onRetrySuccess: () {
                 _refreshWalletBalance();
                 _refreshTransactions();
               },

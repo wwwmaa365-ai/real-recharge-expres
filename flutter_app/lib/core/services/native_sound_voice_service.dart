@@ -7,18 +7,22 @@ class NativeSoundVoiceService {
   );
   static const String _soundEnabledKey = 'rex_sound_enabled';
   static const String _voiceEnabledKey = 'rex_voice_enabled';
+  static const String _voiceLanguageKey = 'rex_voice_lang';
 
   static bool soundEnabled = true;
   static bool voiceEnabled = true;
+  static String voiceLanguage = 'en-IN';
 
   static Future<void> loadPreferences() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       soundEnabled = prefs.getBool(_soundEnabledKey) ?? true;
       voiceEnabled = prefs.getBool(_voiceEnabledKey) ?? true;
+      voiceLanguage = prefs.getString(_voiceLanguageKey) ?? 'en-IN';
     } catch (_) {
       soundEnabled = true;
       voiceEnabled = true;
+      voiceLanguage = 'en-IN';
     }
   }
 
@@ -38,6 +42,36 @@ class NativeSoundVoiceService {
     } catch (_) {}
   }
 
+  static Future<void> setVoiceLanguage(String lang) async {
+    voiceLanguage = lang;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_voiceLanguageKey, lang);
+    } catch (_) {}
+  }
+
+  static Future<void> playTransactionSuccess({double? amount}) async {
+    await playRechargeSuccess(
+      amount: amount ?? 0,
+      operatorName: 'Recharge Expres',
+    );
+  }
+
+  static Future<void> playTransactionFailure({String? reason}) async {
+    await playRechargeFailed();
+  }
+
+  static Future<void> playTransactionPending({double? amount}) async {
+    await playRechargePending();
+  }
+
+  static Future<void> playWalletCreditAlert({double? amount}) async {
+    await announceWalletMoneyReceived(
+      creditedAmount: amount ?? 0,
+      updatedBalance: amount ?? 0,
+    );
+  }
+
   static Future<void> playRechargeSuccess({
     required double amount,
     required String operatorName,
@@ -47,7 +81,7 @@ class NativeSoundVoiceService {
       if (soundEnabled) {
         await _channel.invokeMethod('playSuccessSound');
       }
-      if (voiceEnabled) {
+      if (voiceEnabled && amount > 0) {
         final String cleanAmt = amount == amount.roundToDouble()
             ? amount.toInt().toString()
             : amount.toStringAsFixed(2);
@@ -56,9 +90,7 @@ class NativeSoundVoiceService {
               'Recharge of rupees $cleanAmt for $operatorName is successful.',
         });
       }
-    } catch (_) {
-      // Never crash on devices without audio/TTS hardware
-    }
+    } catch (_) {}
   }
 
   static Future<void> playRechargeFailed() async {
@@ -94,13 +126,9 @@ class NativeSoundVoiceService {
             creditedAmount == creditedAmount.roundToDouble()
                 ? creditedAmount.toInt().toString()
                 : creditedAmount.toStringAsFixed(2);
-        final String cleanBal =
-            updatedBalance == updatedBalance.roundToDouble()
-                ? updatedBalance.toInt().toString()
-                : updatedBalance.toStringAsFixed(2);
         await _channel.invokeMethod('speakVoice', {
           'message':
-              'Rupees $cleanCredit received in your Recharge Expres wallet. Updated balance is rupees $cleanBal.',
+              'Rupees $cleanCredit received in your Recharge Expres wallet.',
         });
       }
     } catch (_) {}
