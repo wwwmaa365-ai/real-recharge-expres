@@ -70,7 +70,11 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         if (status == TextToSpeech.SUCCESS) {
             try {
                 val tts = textToSpeech ?: return
-                val inResult = tts.setLanguage(Locale("en", "IN"))
+                val indiaLocale = Locale.Builder()
+                    .setLanguage("en")
+                    .setRegion("IN")
+                    .build()
+                val inResult = tts.setLanguage(indiaLocale)
                 if (inResult == TextToSpeech.LANG_MISSING_DATA ||
                     inResult == TextToSpeech.LANG_NOT_SUPPORTED
                 ) {

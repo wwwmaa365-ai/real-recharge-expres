@@ -1,22 +1,10 @@
 name: Android APK & AAB Build (Recharge Expres)
 
 on:
-  push:
-    branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
     inputs:
-      build_mode:
-        description: 'Build Mode (release or debug)'
-        required: false
-        default: 'release'
-        type: choice
-        options:
-          - release
-          - debug
       backend_url:
-        description: 'Live Recharge Expres Backend URL'
+        description: 'Live Recharge Expres Backend URL (Saral API keys stay server-side)'
         required: false
         default: 'https://ais-pre-izl5juzittrueykhqnofao-662502369012.asia-east1.run.app'
         type: string
@@ -26,7 +14,7 @@ permissions:
 
 jobs:
   build-android:
-    name: Build Universal APK, ARM64 APK, ARMv7 APK & Play Store AAB
+    name: Build & Verify Universal, ARM64 & ARMv7 APKs + Play Store AAB
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -42,267 +30,156 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Set up Flutter SDK
+      - name: Set up Flutter SDK (3.29.3)
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.0'
+          flutter-version: '3.29.3'
           channel: 'stable'
           cache: true
 
-      - name: Prepare Universal Android Project (com.recharge.expresdev v2.8.0)
+      - name: Install Android 16 SDK (API 36) & Build Tools 36.0.0
+        run: |
+          set -euo pipefail
+          SDKMANAGER="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+          fi
+
+      - name: Prepare Universal Android Project (com.recharge.expresdev v2.9.0+29)
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
+          set -euo pipefail
           mkdir -p assets/images /tmp/rex_backup
           touch assets/images/.gitkeep
 
-          # Back up checked-in source files before refreshing Android Gradle wrapper via flutter create
           cp lib/main.dart /tmp/rex_backup/main.dart
+          cp android/app/build.gradle /tmp/rex_backup/app_build.gradle
+          cp android/build.gradle /tmp/rex_backup/root_build.gradle
+          cp android/settings.gradle /tmp/rex_backup/settings.gradle
+          cp android/gradle.properties /tmp/rex_backup/gradle.properties
           cp android/app/src/main/AndroidManifest.xml /tmp/rex_backup/AndroidManifest.xml
           cp android/app/src/main/kotlin/com/recharge/expresdev/MainActivity.kt /tmp/rex_backup/MainActivity.kt
           cp android/app/src/main/res/xml/network_security_config.xml /tmp/rex_backup/network_security_config.xml
+          cp android/app/src/main/res/values/styles.xml /tmp/rex_backup/styles_light.xml
+          cp android/app/src/main/res/values-night/styles.xml /tmp/rex_backup/styles_night.xml
+          cp android/app/src/main/res/drawable/launch_background.xml /tmp/rex_backup/launch_background.xml
+          if [ -f "android/app/google-services.json" ]; then
+            cp android/app/google-services.json /tmp/rex_backup/google-services.json
+          fi
 
           rm -rf android
           flutter create . --platforms=android --org com.recharge --project-name expresdev
           cp /tmp/rex_backup/main.dart lib/main.dart
           rm -rf test
 
-          # Restore checked-in MainActivity.kt (60/90/120Hz + native TTS & sound channel)
+          cp /tmp/rex_backup/app_build.gradle android/app/build.gradle
+          cp /tmp/rex_backup/root_build.gradle android/build.gradle
+          cp /tmp/rex_backup/settings.gradle android/settings.gradle
+          cp /tmp/rex_backup/gradle.properties android/gradle.properties
+          cp /tmp/rex_backup/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+
           find android/app/src/main -name "MainActivity.kt" -delete || true
           find android/app/src/main -name "MainActivity.java" -delete || true
           mkdir -p android/app/src/main/kotlin/com/recharge/expresdev
           cp /tmp/rex_backup/MainActivity.kt android/app/src/main/kotlin/com/recharge/expresdev/MainActivity.kt
 
-          # Restore checked-in Universal AndroidManifest.xml & HTTPS Network Security Config
-          cp /tmp/rex_backup/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
-          mkdir -p android/app/src/main/res/xml
+          mkdir -p android/app/src/main/res/xml android/app/src/main/res/drawable android/app/src/main/res/drawable-v21 android/app/src/main/res/values android/app/src/main/res/values-night
           cp /tmp/rex_backup/network_security_config.xml android/app/src/main/res/xml/network_security_config.xml
+          cp /tmp/rex_backup/styles_light.xml android/app/src/main/res/values/styles.xml
+          cp /tmp/rex_backup/styles_night.xml android/app/src/main/res/values-night/styles.xml
+          cp /tmp/rex_backup/launch_background.xml android/app/src/main/res/drawable/launch_background.xml
+          cp /tmp/rex_backup/launch_background.xml android/app/src/main/res/drawable-v21/launch_background.xml
 
-          # Write Native Splash Screen drawables (launch_background.xml)
-          mkdir -p android/app/src/main/res/drawable android/app/src/main/res/drawable-v21
-          cat << 'EOF' | sed 's/^          //' > android/app/src/main/res/drawable/launch_background.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-              <item>
-                  <shape android:shape="rectangle">
-                      <gradient
-                          android:angle="135"
-                          android:startColor="#0A2E6E"
-                          android:centerColor="#1D4ED8"
-                          android:endColor="#4C1D95"
-                          android:type="linear" />
-                  </shape>
-              </item>
-          </layer-list>
-          EOF
-          cp android/app/src/main/res/drawable/launch_background.xml android/app/src/main/res/drawable-v21/launch_background.xml
+          if [ -f "android/gradle/wrapper/gradle-wrapper.properties" ]; then
+            sed -i -E 's#gradle-[0-9.]+-(all|bin)\.zip#gradle-8.10.2-all.zip#g' android/gradle/wrapper/gradle-wrapper.properties
+          fi
 
-          # Configure Production Signing Keystore (uses GitHub Secrets if provided, otherwise generates signed release JKS)
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+          if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > android/app/google-services.json
+          elif [ -f "/tmp/rex_backup/google-services.json" ]; then
+            cp /tmp/rex_backup/google-services.json android/app/google-services.json
+          fi
+
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release-keystore.jks
-            STORE_PASS="${ANDROID_KEYSTORE_PASSWORD}"
+            STORE_PASS="$ANDROID_KEYSTORE_PASSWORD"
             KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
             KEY_ALIAS="${ANDROID_KEY_ALIAS:-recharge_expres_key}"
           else
-            STORE_PASS="RechargeExpres2026"
-            KEY_PASS="RechargeExpres2026"
-            KEY_ALIAS="recharge_expres_key"
-            keytool -genkeypair -v \
+            EPHEMERAL_PASS=$(openssl rand -hex 16)
+            echo "::add-mask::$EPHEMERAL_PASS"
+            STORE_PASS="$EPHEMERAL_PASS"
+            KEY_PASS="$EPHEMERAL_PASS"
+            KEY_ALIAS="recharge_expres_release_key"
+            keytool -genkeypair -noprompt \
               -keystore android/app/release-keystore.jks \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -alias "$KEY_ALIAS" \
               -storepass "$STORE_PASS" \
               -keypass "$KEY_PASS" \
-              -dname "CN=Recharge Expres, OU=Mobile, O=SANJIT BADYAKAR, L=Kolkata, ST=West Bengal, C=IN"
+              -dname "CN=Recharge Expres, OU=Mobile, O=SANJIT BADYAKAR, L=Kolkata, ST=West Bengal, C=IN" >/dev/null 2>&1
           fi
 
           printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=release-keystore.jks\n' \
             "$STORE_PASS" "$KEY_PASS" "$KEY_ALIAS" > android/key.properties
+          chmod 600 android/key.properties android/app/release-keystore.jks
 
-          # Configure android/gradle.properties (strictly unindented)
-          cat << 'EOF' | sed 's/^          //' > android/gradle.properties
-          org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=2G -XX:+HeapDumpOnOutOfMemoryError
-          android.useAndroidX=true
-          android.enableJetifier=true
-          EOF
-
-          # Pin Kotlin 1.9.24, AGP 8.3.2, and Gradle 8.4 for universal compatibility
-          if [ -f "android/settings.gradle" ]; then
-            sed -i -E 's/id "org\.jetbrains\.kotlin\.android" version "[^"]+"/id "org.jetbrains.kotlin.android" version "1.9.24"/g' android/settings.gradle
-            sed -i -E 's/id "com\.android\.application" version "[^"]+"/id "com.android.application" version "8.3.2"/g' android/settings.gradle
-          fi
-          if [ -f "android/build.gradle" ]; then
-            sed -i -E "s/ext\.kotlin_version = '[^']+'/ext.kotlin_version = '1.9.24'/g" android/build.gradle
-          fi
-          if [ -f "android/gradle/wrapper/gradle-wrapper.properties" ]; then
-            sed -i -E 's#gradle-[0-9.]+-(all|bin)\.zip#gradle-8.4-all.zip#g' android/gradle/wrapper/gradle-wrapper.properties
-          fi
-
-          # Write android/app/build.gradle for com.recharge.expresdev (Android 5.0–15 / API 21–34, V1+V2+V3+V4 signing)
-          cat << 'EOF' | sed 's/^          //' > android/app/build.gradle
-          plugins {
-              id "com.android.application"
-              id "kotlin-android"
-              id "dev.flutter.flutter-gradle-plugin"
-          }
-
-          def keystoreProperties = new Properties()
-          def keystorePropertiesFile = rootProject.file('key.properties')
-          if (keystorePropertiesFile.exists()) {
-              keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
-          }
-
-          android {
-              namespace = "com.recharge.expresdev"
-              compileSdk = 34
-              ndkVersion = flutter.ndkVersion
-
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-
-              kotlinOptions {
-                  jvmTarget = '17'
-              }
-
-              sourceSets {
-                  main.java.srcDirs += 'src/main/kotlin'
-              }
-
-              defaultConfig {
-                  applicationId = "com.recharge.expresdev"
-                  minSdk = 21
-                  targetSdk = 34
-                  versionCode = 28
-                  versionName = "2.8.0"
-                  multiDexEnabled = true
-              }
-
-              signingConfigs {
-                  release {
-                      if (keystorePropertiesFile.exists()) {
-                          keyAlias = keystoreProperties['keyAlias']
-                          keyPassword = keystoreProperties['keyPassword']
-                          storeFile = file(keystoreProperties['storeFile'])
-                          storePassword = keystoreProperties['storePassword']
-                          enableV1Signing = true
-                          enableV2Signing = true
-                          enableV3Signing = true
-                          enableV4Signing = true
-                      }
-                  }
-              }
-
-              buildTypes {
-                  release {
-                      signingConfig = keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug
-                      minifyEnabled = false
-                      shrinkResources = false
-                  }
-              }
-
-              packagingOptions {
-                  jniLibs {
-                      useLegacyPackaging = true
-                  }
-              }
-          }
-
-          flutter {
-              source = '../..'
-          }
-          EOF
-
-      - name: Clean & Install Flutter dependencies
+      - name: Clean, Install & Analyze Flutter App
         run: |
+          set -euo pipefail
           flutter clean
           flutter pub get
-
-      - name: Run Dart static analysis on lib
-        run: |
-          rm -rf test
           flutter analyze lib --no-fatal-infos --no-fatal-warnings
 
-      - name: Build Universal APK, ARM64 APK, ARMv7 APK & Play Store AAB
+      - name: Build & Verify Signed Universal, ARM64, ARMv7 APKs & Play Store AAB
         env:
           BACKEND_URL: ${{ inputs.backend_url || 'https://ais-pre-izl5juzittrueykhqnofao-662502369012.asia-east1.run.app' }}
         run: |
+          set -euo pipefail
           mkdir -p dist_apks
 
-          # 1. Universal Signed Release APK (arm64-v8a + armeabi-v7a + x86_64)
           flutter build apk --release --no-shrink --dart-define=BACKEND_BASE_URL="$BACKEND_URL"
-          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/INSTALL-THIS-RechargeExpres-v2.8.0-universal.apk
+          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/INSTALL-THIS-RechargeExpres-v2.9.0-universal.apk
 
-          # 2. Split ABI Signed Release APKs (ARM64 64-bit & ARMv7 32-bit)
-          flutter build apk --release --split-per-abi --no-shrink --dart-define=BACKEND_BASE_URL="$BACKEND_URL"
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist_apks/RechargeExpres-v2.8.0-arm64-v8a.apk
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist_apks/RechargeExpres-v2.8.0-armeabi-v7a.apk
+          flutter build apk --release --split-per-abi --target-platform=android-arm,android-arm64 --no-shrink --dart-define=BACKEND_BASE_URL="$BACKEND_URL"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist_apks/RechargeExpres-v2.9.0-arm64-v8a.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist_apks/RechargeExpres-v2.9.0-armeabi-v7a.apk
 
-          # 3. Signed Android App Bundle (AAB) for Google Play Store
           flutter build appbundle --release --no-shrink --dart-define=BACKEND_BASE_URL="$BACKEND_URL"
-          cp build/app/outputs/bundle/release/app-release.aab dist_apks/RechargeExpres-v2.8.0-playstore.aab
+          cp build/app/outputs/bundle/release/app-release.aab dist_apks/RechargeExpres-v2.9.0-playstore.aab
 
-          # 4. Verify APK signatures & compute SHA-256 checksums
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -n "$APKSIGNER" ]; then
-            for apk in dist_apks/*.apk; do
-              echo "Verifying signature for $apk ..."
-              "$APKSIGNER" verify --print-certs "$apk"
-            done
-          fi
+          BUILD_TOOLS_DIR=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
+          for apk in dist_apks/*.apk; do
+            "$BUILD_TOOLS_DIR/aapt2" dump badging "$apk" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:)"
+            "$BUILD_TOOLS_DIR/zipalign" -c -P 16 4 "$apk"
+            "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$apk"
+          done
           (cd dist_apks && sha256sum *.apk *.aab > SHA256SUMS.txt)
           ls -lh dist_apks/
 
-      - name: Upload Universal APK Artifact (Recommended for Direct Phone Install)
+      - name: Upload Universal APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: INSTALL-THIS-RechargeExpres-Universal-APK
-          path: flutter_app/dist_apks/INSTALL-THIS-RechargeExpres-v2.8.0-universal.apk
+          path: flutter_app/dist_apks/INSTALL-THIS-RechargeExpres-v2.9.0-universal.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload All Signed APKs & Play Store AAB (Universal + ARM64 + ARMv7 + AAB)
+      - name: Upload All Signed APKs & Play Store AAB
         uses: actions/upload-artifact@v4
         with:
-          name: recharge-expres-v2.8.0-apks-and-playstore-aab
+          name: recharge-expres-v2.9.0-apks-and-playstore-aab
           path: flutter_app/dist_apks/*
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish Direct APK Download Release & Build Report
-        if: github.event_name != 'pull_request'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Clean Up Signing Files
+        if: always()
         run: |
-          test -s dist_apks/INSTALL-THIS-RechargeExpres-v2.8.0-universal.apk
-          test -s dist_apks/RechargeExpres-v2.8.0-arm64-v8a.apk
-          test -s dist_apks/RechargeExpres-v2.8.0-armeabi-v7a.apk
-          test -s dist_apks/RechargeExpres-v2.8.0-playstore.aab
-
-          TAG="v2.8.0-build-${{ github.run_number }}"
-          gh release create "$TAG" \
-            dist_apks/INSTALL-THIS-RechargeExpres-v2.8.0-universal.apk \
-            dist_apks/RechargeExpres-v2.8.0-arm64-v8a.apk \
-            dist_apks/RechargeExpres-v2.8.0-armeabi-v7a.apk \
-            dist_apks/RechargeExpres-v2.8.0-playstore.aab \
-            dist_apks/SHA256SUMS.txt \
-            --title "Recharge Expres v2.8.0 (Build #${{ github.run_number }})" \
-            --notes "Signed Universal Release APK, ARM64 APK, ARMv7 APK, and Play Store AAB for com.recharge.expresdev (minSdk 21, targetSdk 34, Android 5.0–15)."
-
-          {
-            echo "## Recharge Expres v2.8.0 — Verified Android Release Build"
-            echo "- **Package**: \`com.recharge.expresdev\` (\`versionCode: 28\`, \`versionName: 2.8.0\`)"
-            echo "- **Direct Download Release**: https://github.com/${{ github.repository }}/releases/tag/$TAG"
-            echo "- **Supported Android**: Android 5.0–15 (API 21–34; full Android 8.0+ support)"
-            echo "- **Architectures**: Universal (\`arm64-v8a\`, \`armeabi-v7a\`, \`x86_64\`), ARM64, ARMv7, Play Store AAB"
-            echo ""
-            echo "### Verified Files & Sizes"
-            echo '```'
-            ls -lh dist_apks/
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          rm -f android/key.properties android/app/release-keystore.jks /tmp/rex_backup/* || true

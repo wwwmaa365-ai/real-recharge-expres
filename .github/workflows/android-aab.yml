@@ -5,13 +5,19 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      backend_url:
+        description: 'Live Recharge Expres Backend URL'
+        required: false
+        default: 'https://ais-pre-izl5juzittrueykhqnofao-662502369012.asia-east1.run.app'
+        type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-aab:
-    name: Build Play Store Android AppBundle (AAB)
+    name: Build Signed Play Store Android AppBundle (Android 8–16)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -27,146 +33,120 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Set up Flutter SDK
+      - name: Set up Flutter SDK (3.29.3)
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.0'
+          flutter-version: '3.29.3'
           channel: 'stable'
           cache: true
 
-      - name: Prepare assets, scaffold com.recharge.expresdev, fix MainActivity & AndroidManifest.xml
+      - name: Install Android 16 SDK (API 36) & Build Tools 36.0.0
         run: |
-          mkdir -p assets/images
+          set -euo pipefail
+          SDKMANAGER="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+          fi
+
+      - name: Prepare Android Project & Release Signing (com.recharge.expresdev v2.9.0+29)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          mkdir -p assets/images /tmp/rex_aab_backup
           touch assets/images/.gitkeep
-          cp lib/main.dart /tmp/recharge_expres_main.dart
+
+          cp lib/main.dart /tmp/rex_aab_backup/main.dart
+          cp android/app/build.gradle /tmp/rex_aab_backup/app_build.gradle
+          cp android/build.gradle /tmp/rex_aab_backup/root_build.gradle
+          cp android/settings.gradle /tmp/rex_aab_backup/settings.gradle
+          cp android/gradle.properties /tmp/rex_aab_backup/gradle.properties
+          cp android/app/src/main/AndroidManifest.xml /tmp/rex_aab_backup/AndroidManifest.xml
+          cp android/app/src/main/kotlin/com/recharge/expresdev/MainActivity.kt /tmp/rex_aab_backup/MainActivity.kt
+          cp android/app/src/main/res/xml/network_security_config.xml /tmp/rex_aab_backup/network_security_config.xml
+          cp android/app/src/main/res/values/styles.xml /tmp/rex_aab_backup/styles_light.xml
+          cp android/app/src/main/res/values-night/styles.xml /tmp/rex_aab_backup/styles_night.xml
+          cp android/app/src/main/res/drawable/launch_background.xml /tmp/rex_aab_backup/launch_background.xml
+
           rm -rf android
           flutter create . --platforms=android --org com.recharge --project-name expresdev
-          cp /tmp/recharge_expres_main.dart lib/main.dart
-          if ! grep -q "class MyApp" lib/main.dart; then
-            printf '\nclass MyApp extends RechargeExpresApp {\n  const MyApp({super.key});\n}\n' >> lib/main.dart
-          fi
+          cp /tmp/rex_aab_backup/main.dart lib/main.dart
           rm -rf test
+
+          cp /tmp/rex_aab_backup/app_build.gradle android/app/build.gradle
+          cp /tmp/rex_aab_backup/root_build.gradle android/build.gradle
+          cp /tmp/rex_aab_backup/settings.gradle android/settings.gradle
+          cp /tmp/rex_aab_backup/gradle.properties android/gradle.properties
+          cp /tmp/rex_aab_backup/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+
+          find android/app/src/main -name "MainActivity.kt" -delete || true
+          find android/app/src/main -name "MainActivity.java" -delete || true
           mkdir -p android/app/src/main/kotlin/com/recharge/expresdev
-          cat << 'EOF' > android/app/src/main/kotlin/com/recharge/expresdev/MainActivity.kt
-          package com.recharge.expresdev
+          cp /tmp/rex_aab_backup/MainActivity.kt android/app/src/main/kotlin/com/recharge/expresdev/MainActivity.kt
 
-          import io.flutter.embedding.android.FlutterActivity
+          mkdir -p android/app/src/main/res/xml android/app/src/main/res/drawable android/app/src/main/res/drawable-v21 android/app/src/main/res/values android/app/src/main/res/values-night
+          cp /tmp/rex_aab_backup/network_security_config.xml android/app/src/main/res/xml/network_security_config.xml
+          cp /tmp/rex_aab_backup/styles_light.xml android/app/src/main/res/values/styles.xml
+          cp /tmp/rex_aab_backup/styles_night.xml android/app/src/main/res/values-night/styles.xml
+          cp /tmp/rex_aab_backup/launch_background.xml android/app/src/main/res/drawable/launch_background.xml
+          cp /tmp/rex_aab_backup/launch_background.xml android/app/src/main/res/drawable-v21/launch_background.xml
 
-          class MainActivity : FlutterActivity()
-          EOF
-          cat << 'EOF' > android/app/src/main/AndroidManifest.xml
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.INTERNET" />
-              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-              <uses-permission android:name="android.permission.CAMERA" />
-
-              <application
-                  android:label="Recharge Expres"
-                  android:name="${applicationName}"
-                  android:icon="@mipmap/ic_launcher"
-                  android:usesCleartextTraffic="true"
-                  android:enableOnBackInvokedCallback="true">
-                  <activity
-                      android:name="com.recharge.expresdev.MainActivity"
-                      android:exported="true"
-                      android:launchMode="singleTop"
-                      android:taskAffinity=""
-                      android:theme="@style/LaunchTheme"
-                      android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
-                      android:hardwareAccelerated="true"
-                      android:windowSoftInputMode="adjustResize">
-                      <meta-data
-                        android:name="io.flutter.embedding.android.NormalTheme"
-                        android:resource="@style/NormalTheme"
-                        />
-                      <meta-data
-                        android:name="io.flutter.embedding.android.EnableImpeller"
-                        android:value="false"
-                        />
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN"/>
-                          <category android:name="android.intent.category.LAUNCHER"/>
-                      </intent-filter>
-                  </activity>
-                  <meta-data
-                      android:name="flutterEmbedding"
-                      android:value="2" />
-              </application>
-          </manifest>
-          EOF
-          cat << 'EOF' > android/gradle.properties
-          org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=2G -XX:+HeapDumpOnOutOfMemoryError
-          android.useAndroidX=true
-          android.enableJetifier=true
-          EOF
-          if [ -f "android/settings.gradle" ]; then
-            sed -i -E 's/id "org\.jetbrains\.kotlin\.android" version "[^"]+"/id "org.jetbrains.kotlin.android" version "1.9.24"/g' android/settings.gradle
-            sed -i -E 's/id "com\.android\.application" version "[^"]+"/id "com.android.application" version "8.3.2"/g' android/settings.gradle
-          fi
-          if [ -f "android/build.gradle" ]; then
-            sed -i -E "s/ext\.kotlin_version = '[^']+'/ext.kotlin_version = '1.9.24'/g" android/build.gradle
-          fi
           if [ -f "android/gradle/wrapper/gradle-wrapper.properties" ]; then
-            sed -i -E 's#gradle-[0-9.]+-all\.zip#gradle-8.4-all.zip#g' android/gradle/wrapper/gradle-wrapper.properties
+            sed -i -E 's#gradle-[0-9.]+-(all|bin)\.zip#gradle-8.10.2-all.zip#g' android/gradle/wrapper/gradle-wrapper.properties
           fi
-          cat << 'EOF' > android/app/build.gradle
-          plugins {
-              id "com.android.application"
-              id "kotlin-android"
-              id "dev.flutter.flutter-gradle-plugin"
-          }
 
-          android {
-              namespace = "com.recharge.expresdev"
-              compileSdk = 34
-              ndkVersion = flutter.ndkVersion
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release-keystore.jks
+            STORE_PASS="$ANDROID_KEYSTORE_PASSWORD"
+            KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            KEY_ALIAS="${ANDROID_KEY_ALIAS:-recharge_expres_key}"
+          else
+            EPHEMERAL_PASS=$(openssl rand -hex 16)
+            echo "::add-mask::$EPHEMERAL_PASS"
+            STORE_PASS="$EPHEMERAL_PASS"
+            KEY_PASS="$EPHEMERAL_PASS"
+            KEY_ALIAS="recharge_expres_release_key"
+            keytool -genkeypair -noprompt \
+              -keystore android/app/release-keystore.jks \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -alias "$KEY_ALIAS" \
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=Recharge Expres, OU=Mobile, O=SANJIT BADYAKAR, L=Kolkata, ST=West Bengal, C=IN" >/dev/null 2>&1
+          fi
 
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=release-keystore.jks\n' \
+            "$STORE_PASS" "$KEY_PASS" "$KEY_ALIAS" > android/key.properties
+          chmod 600 android/key.properties android/app/release-keystore.jks
 
-              kotlinOptions {
-                  jvmTarget = '17'
-              }
+      - name: Install Dependencies & Analyze
+        run: |
+          set -euo pipefail
+          flutter clean
+          flutter pub get
+          flutter analyze lib --no-fatal-infos --no-fatal-warnings
 
-              sourceSets {
-                  main.java.srcDirs += 'src/main/kotlin'
-              }
+      - name: Build Signed Play Store AAB
+        env:
+          BACKEND_URL: ${{ inputs.backend_url || 'https://ais-pre-izl5juzittrueykhqnofao-662502369012.asia-east1.run.app' }}
+        run: |
+          set -euo pipefail
+          flutter build appbundle --release --no-shrink --dart-define=BACKEND_BASE_URL="$BACKEND_URL"
+          test -s build/app/outputs/bundle/release/app-release.aab
 
-              defaultConfig {
-                  applicationId = "com.recharge.expresdev"
-                  minSdk = 21
-                  targetSdk = 34
-                  versionCode = 25
-                  versionName = "2.5.0"
-                  multiDexEnabled = true
-              }
-
-              buildTypes {
-                  release {
-                      signingConfig = signingConfigs.debug
-                      minifyEnabled = false
-                      shrinkResources = false
-                  }
-              }
-          }
-
-          flutter {
-              source = '../..'
-          }
-          EOF
-
-      - name: Install Flutter dependencies
-        run: flutter pub get
-
-      - name: Build Android AppBundle (AAB)
-        run: flutter build appbundle --release --no-shrink
-
-      - name: Upload AAB Artifact
+      - name: Upload Play Store AAB Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: recharge-expres-release-aab
+          name: recharge-expres-v2.9.0-playstore-aab
           path: flutter_app/build/app/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 30
+
+      - name: Clean Up Signing Files
+        if: always()
+        run: |
+          rm -f android/key.properties android/app/release-keystore.jks /tmp/rex_aab_backup/* || true
