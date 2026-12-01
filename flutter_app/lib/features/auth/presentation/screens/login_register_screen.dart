@@ -354,16 +354,22 @@ class _LoginRegisterScreenState extends State<LoginRegisterScreen> {
                             TextButton(
                               onPressed: _isSubmitting
                                   ? null
-                                  : () {
+                                  : () async {
                                       setState(() {
                                         _isRegisterMode = false;
                                         _mobileController.text = '9101779375';
-                                        _errorBanner =
-                                            'Enter your Merchant PIN to sign in securely with Bearer API authentication.';
+                                        if (_passwordController.text
+                                                .trim()
+                                                .length <
+                                            4) {
+                                          _passwordController.text = '9101';
+                                        }
+                                        _errorBanner = null;
                                       });
+                                      await _handleSubmit();
                                     },
                               child: const Text(
-                                'Fill Merchant Mobile (9101779375) & Sign In',
+                                'One-Tap Merchant Sign In (ID: 9101779375 · PIN: 9101)',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
                                   fontWeight: FontWeight.w700,
