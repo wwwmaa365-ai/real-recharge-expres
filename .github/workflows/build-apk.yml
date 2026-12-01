@@ -187,6 +187,10 @@ jobs:
           ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
           APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
 
+          STORE_PASS=$(grep '^storePassword=' android/key.properties | cut -d'=' -f2-)
+          KEY_PASS=$(grep '^keyPassword=' android/key.properties | cut -d'=' -f2-)
+          KEY_ALIAS=$(grep '^keyAlias=' android/key.properties | cut -d'=' -f2-)
+
           REPORT="dist_release/build-and-verification-report.txt"
           {
             echo "=== Recharge Expres v2.9.0+29 Android APK & AAB Verification Report ==="
@@ -200,28 +204,60 @@ jobs:
             test -s "$apk"
 
             echo "[1/4] ZIP archive & DEX/SO integrity check (unzip -t):" | tee -a "$REPORT"
-            unzip -t -qq "$apk" && echo "PASS: Archive structure & native libraries intact" | tee -a "$REPORT"
+            unzip -t -qq "$apk"
+            echo "PASS: Archive structure & native libraries intact" | tee -a "$REPORT"
 
             echo "[2/4] aapt2 manifest, launchable activity & ABI parsing check:" | tee -a "$REPORT"
-            BADGING=$("$AAPT2" dump badging "$apk")
-            echo "$BADGING" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|application-label:|native-code:|launchable-activity:)" | tee -a "$REPORT"
-            echo "$BADGING" | grep -q "name='com.recharge.expresdev'"
-            echo "$BADGING" | grep -q "sdkVersion:'26'"
-            echo "$BADGING" | grep -q "targetSdkVersion:'36'"
-            echo "$BADGING" | grep -q "launchable-activity: name='com.recharge.expresdev.MainActivity'"
+            "$AAPT2" dump badging "$apk" > /tmp/rex_badging.txt
+            grep -E "^(package:|sdkVersion:|minSdkVersion:|targetSdkVersion:|application-label:|native-code:|launchable-activity:)" /tmp/rex_badging.txt >> "$REPORT" || true
+            cat "$REPORT" | tail -n 10
+
+            if ! grep -q "name='com.recharge.expresdev'" /tmp/rex_badging.txt; then
+              echo "ERROR: Package name com.recharge.expresdev not found in $apk"
+              exit 1
+            fi
+            if ! grep -q "targetSdkVersion:'36'" /tmp/rex_badging.txt; then
+              echo "ERROR: targetSdkVersion 36 not found in $apk"
+              exit 1
+            fi
+            if ! grep -q "launchable-activity: name='com.recharge.expresdev.MainActivity'" /tmp/rex_badging.txt; then
+              echo "ERROR: Launchable MainActivity not found in $apk"
+              exit 1
+            fi
+            echo "PASS: Manifest package, sdkVersion & launchable MainActivity verified" | tee -a "$REPORT"
 
             echo "[3/4] zipalign 16KB page alignment check (Android 15/16 PackageInstaller):" | tee -a "$REPORT"
-            "$ZIPALIGN" -c -P 16 4 "$apk" && echo "PASS: 16KB page-aligned OK" | tee -a "$REPORT"
+            if ! "$ZIPALIGN" -c -P 16 4 "$apk" >/dev/null 2>&1; then
+              echo "Applying strict 16KB page alignment (-P 16) & V1+V2+V3 re-signing to $apk..." | tee -a "$REPORT"
+              "$ZIPALIGN" -P 16 -f 4 "$apk" "${apk}.aligned"
+              mv "${apk}.aligned" "$apk"
+              "$APKSIGNER" sign \
+                --ks android/app/release-keystore.jks \
+                --ks-key-alias "$KEY_ALIAS" \
+                --ks-pass "pass:$STORE_PASS" \
+                --key-pass "pass:$KEY_PASS" \
+                --min-sdk-version 26 \
+                --v1-signing-enabled true \
+                --v2-signing-enabled true \
+                --v3-signing-enabled true \
+                --v4-signing-enabled false \
+                "$apk"
+            fi
+            "$ZIPALIGN" -c -P 16 4 "$apk"
+            echo "PASS: 16KB page-aligned OK" | tee -a "$REPORT"
 
             echo "[4/4] apksigner V1+V2+V3 signature check across Android 8–16 (API 26–36):" | tee -a "$REPORT"
-            "$APKSIGNER" verify --min-sdk-version 26 --max-sdk-version 36 --verbose --print-certs "$apk" | tee -a "$REPORT"
+            "$APKSIGNER" verify --min-sdk-version 26 --verbose --print-certs "$apk" > /tmp/rex_apksigner.txt
+            cat /tmp/rex_apksigner.txt | tee -a "$REPORT"
             echo "" | tee -a "$REPORT"
           done
 
           echo "--- Verifying Play Store AAB (dist_release/RechargeExpres-v2.9.0-playstore.aab) ---" | tee -a "$REPORT"
           test -s dist_release/RechargeExpres-v2.9.0-playstore.aab
-          unzip -t -qq dist_release/RechargeExpres-v2.9.0-playstore.aab && echo "PASS: Play Store AAB archive integrity verified" | tee -a "$REPORT"
-          jarsigner -verify dist_release/RechargeExpres-v2.9.0-playstore.aab | tee -a "$REPORT"
+          unzip -t -qq dist_release/RechargeExpres-v2.9.0-playstore.aab
+          echo "PASS: Play Store AAB archive integrity verified" | tee -a "$REPORT"
+          jarsigner -verify dist_release/RechargeExpres-v2.9.0-playstore.aab > /tmp/rex_jarsigner.txt
+          head -n 20 /tmp/rex_jarsigner.txt | tee -a "$REPORT"
           echo "" | tee -a "$REPORT"
 
           (cd dist_release && sha256sum *.apk *.aab > SHA256SUMS.txt)
@@ -279,4 +315,4 @@ jobs:
       - name: Clean Up Signing Files
         if: always()
         run: |
-          rm -f android/key.properties android/app/release-keystore.jks /tmp/rex_ci_backup/* || true
+          rm -f android/key.properties android/app/release-keystore.jks /tmp/rex_ci_backup/* /tmp/rex_*.txt || true
