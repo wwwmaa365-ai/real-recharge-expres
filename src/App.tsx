@@ -2858,37 +2858,49 @@ export default function App() {
 
           <div className="flex items-center gap-1.5">
             <button
-              onClick={async () => {
-                try {
-                  const res = await fetch('/api/github-workflow/build-apk-yml');
-                  const data = await res.json();
-                  if (data?.ok && data?.content) {
-                    await navigator.clipboard.writeText(data.content);
-                    setCopiedCode(true);
-                    setTimeout(() => setCopiedCode(false), 2500);
-                    return;
-                  }
-                } catch {
-                  // Fallback
-                }
-                const apkFile = FLUTTER_SOURCE_FILES.find(
-                  (f) => f.path === '.github/workflows/android-apk.yml'
+              onClick={() => {
+                const apkIdx = FLUTTER_SOURCE_FILES.findIndex(
+                  (f) => f.path === '.github/workflows/build-apk.yml'
                 );
-                if (apkFile) {
-                  await navigator.clipboard.writeText(apkFile.content);
-                  setCopiedCode(true);
-                  setTimeout(() => setCopiedCode(false), 2500);
+                const apkFile =
+                  apkIdx >= 0 ? FLUTTER_SOURCE_FILES[apkIdx] : null;
+                const textToCopy = apkFile?.content || '';
+                if (textToCopy) {
+                  try {
+                    const ta = document.createElement('textarea');
+                    ta.value = textToCopy;
+                    ta.style.position = 'fixed';
+                    ta.style.opacity = '0';
+                    document.body.appendChild(ta);
+                    ta.focus();
+                    ta.select();
+                    document.execCommand('copy');
+                    document.body.removeChild(ta);
+                  } catch {
+                    // ignore
+                  }
+                  try {
+                    navigator.clipboard?.writeText(textToCopy);
+                  } catch {
+                    // ignore
+                  }
                 }
+                if (apkIdx >= 0) {
+                  setSelectedCodeIdx(apkIdx);
+                }
+                setTopView('flutter_code');
+                setCopiedCode(true);
+                setTimeout(() => setCopiedCode(false), 3000);
               }}
               className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-black shadow-sm cursor-pointer"
-              title="Copy Fixed .github/workflows/build-apk.yml"
+              title="Copy & View Fixed .github/workflows/build-apk.yml"
             >
               {copiedCode ? (
                 <Check className="w-3.5 h-3.5" />
               ) : (
                 <GitBranch className="w-3.5 h-3.5" />
               )}
-              <span>{copiedCode ? 'Copied build-apk.yml!' : 'Copy Fixed YAML'}</span>
+              <span>{copiedCode ? 'Copied build-apk.yml!' : 'Fix GitHub YAML'}</span>
             </button>
             <button
               onClick={() => setShowMockupReferenceModal(true)}
@@ -6470,35 +6482,41 @@ export default function App() {
               <button
                 onClick={() => {
                   const apkIdx = FLUTTER_SOURCE_FILES.findIndex(
-                    (f) => f.path === '.github/workflows/android-apk.yml'
+                    (f) => f.path === '.github/workflows/build-apk.yml'
                   );
                   if (apkIdx >= 0) setSelectedCodeIdx(apkIdx);
                 }}
                 className="px-3.5 py-2.5 rounded-2xl bg-white text-blue-900 font-black text-xs shadow-md hover:bg-blue-50 transition-all cursor-pointer"
               >
-                View android-apk.yml
+                View build-apk.yml
               </button>
               <button
-                onClick={async () => {
-                  try {
-                    const res = await fetch('/api/github-workflow/build-apk-yml');
-                    const data = await res.json();
-                    if (data?.ok && data?.content) {
-                      await navigator.clipboard.writeText(data.content);
-                      setCopiedCode(true);
-                      setTimeout(() => setCopiedCode(false), 2500);
-                      return;
-                    }
-                  } catch {
-                    // Fallback
-                  }
+                onClick={() => {
                   const apkFile = FLUTTER_SOURCE_FILES.find(
-                    (f) => f.path === '.github/workflows/android-apk.yml'
+                    (f) => f.path === '.github/workflows/build-apk.yml'
                   );
-                  if (apkFile) {
-                    navigator.clipboard.writeText(apkFile.content);
+                  const textToCopy = apkFile?.content || '';
+                  if (textToCopy) {
+                    try {
+                      const ta = document.createElement('textarea');
+                      ta.value = textToCopy;
+                      ta.style.position = 'fixed';
+                      ta.style.opacity = '0';
+                      document.body.appendChild(ta);
+                      ta.focus();
+                      ta.select();
+                      document.execCommand('copy');
+                      document.body.removeChild(ta);
+                    } catch {
+                      // ignore
+                    }
+                    try {
+                      navigator.clipboard?.writeText(textToCopy);
+                    } catch {
+                      // ignore
+                    }
                     setCopiedCode(true);
-                    setTimeout(() => setCopiedCode(false), 2000);
+                    setTimeout(() => setCopiedCode(false), 2500);
                   }
                 }}
                 className="px-3.5 py-2.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-md flex items-center gap-1.5 transition-all cursor-pointer"
@@ -6548,25 +6566,47 @@ export default function App() {
                 </div>
                 <button
                   onClick={() => {
-                    navigator.clipboard.writeText(
-                      FLUTTER_SOURCE_FILES[selectedCodeIdx]?.content || ''
-                    );
-                    setCopiedCode(true);
-                    setTimeout(() => setCopiedCode(false), 2000);
+                    const textToCopy =
+                      FLUTTER_SOURCE_FILES[selectedCodeIdx]?.content || '';
+                    if (textToCopy) {
+                      try {
+                        const ta = document.createElement('textarea');
+                        ta.value = textToCopy;
+                        ta.style.position = 'fixed';
+                        ta.style.opacity = '0';
+                        document.body.appendChild(ta);
+                        ta.focus();
+                        ta.select();
+                        document.execCommand('copy');
+                        document.body.removeChild(ta);
+                      } catch {
+                        // ignore
+                      }
+                      try {
+                        navigator.clipboard?.writeText(textToCopy);
+                      } catch {
+                        // ignore
+                      }
+                      setCopiedCode(true);
+                      setTimeout(() => setCopiedCode(false), 2500);
+                    }
                   }}
-                  className="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold flex items-center gap-1.5"
+                  className="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
                   {copiedCode ? (
                     <Check className="w-3.5 h-3.5" />
                   ) : (
                     <Copy className="w-3.5 h-3.5" />
                   )}
-                  <span>{copiedCode ? 'Copied' : 'Copy File'}</span>
+                  <span>{copiedCode ? 'Copied!' : 'Copy File'}</span>
                 </button>
               </div>
-              <pre className="text-xs font-mono bg-slate-950 p-4 rounded-2xl overflow-x-auto max-h-[70vh]">
-                {FLUTTER_SOURCE_FILES[selectedCodeIdx]?.content}
-              </pre>
+              <textarea
+                readOnly
+                value={FLUTTER_SOURCE_FILES[selectedCodeIdx]?.content || ''}
+                onFocus={(e) => e.currentTarget.select()}
+                className="w-full h-[65vh] text-xs font-mono bg-slate-950 text-emerald-300 p-4 rounded-2xl border border-slate-800 focus:outline-none focus:border-emerald-500"
+              />
             </div>
           </div>
         </div>

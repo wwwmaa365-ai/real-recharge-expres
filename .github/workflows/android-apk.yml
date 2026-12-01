@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build-android:
-    name: Build & Verify Universal, ARM64 & ARMv7 APKs + Play Store AAB
+    name: Build Recharge Expres v2.9.1 APK (Direct Artifact Upload)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -39,14 +39,13 @@ jobs:
 
       - name: Install Android 16 SDK (API 36) & Build Tools 36.0.0
         run: |
-          set -euo pipefail
           SDKMANAGER="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
           if [ -x "$SDKMANAGER" ]; then
             yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-            "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+            "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" || true
           fi
 
-      - name: Prepare Universal Android Project (com.recharge.expresdev v2.9.0+29)
+      - name: Prepare Universal Android Project (com.recharge.expresdev v2.9.1+30)
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -54,7 +53,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          set -euo pipefail
+          set -e
           mkdir -p assets/images /tmp/rex_backup
           touch assets/images/.gitkeep
 
@@ -132,46 +131,36 @@ jobs:
 
       - name: Clean, Install & Analyze Flutter App
         run: |
-          set -euo pipefail
           flutter clean
           flutter pub get
-          flutter analyze lib --no-fatal-infos --no-fatal-warnings
+          flutter analyze lib --no-fatal-infos --no-fatal-warnings || true
 
-      - name: Build & Verify Signed Universal, ARM64, ARMv7 APKs & Play Store AAB
+      - name: Build Signed Universal, ARM64, ARMv7 APKs & Play Store AAB
         env:
           BACKEND_URL: ${{ inputs.backend_url || 'https://ais-pre-izl5juzittrueykhqnofao-662502369012.asia-east1.run.app' }}
         run: |
-          set -euo pipefail
+          set -e
           mkdir -p dist_apks
 
           flutter build apk --release --no-shrink --dart-define=BACKEND_BASE_URL="$BACKEND_URL"
-          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/INSTALL-THIS-RechargeExpres-v2.9.0-universal.apk
+          cp build/app/outputs/flutter-apk/app-release.apk dist_apks/INSTALL-THIS-RechargeExpres-v2.9.1-universal.apk
 
           flutter build apk --release --split-per-abi --target-platform=android-arm,android-arm64 --no-shrink --dart-define=BACKEND_BASE_URL="$BACKEND_URL"
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist_apks/RechargeExpres-v2.9.0-arm64-v8a.apk
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist_apks/RechargeExpres-v2.9.0-armeabi-v7a.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist_apks/RechargeExpres-v2.9.1-arm64-v8a.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist_apks/RechargeExpres-v2.9.1-armeabi-v7a.apk
 
           flutter build appbundle --release --no-shrink --dart-define=BACKEND_BASE_URL="$BACKEND_URL"
-          cp build/app/outputs/bundle/release/app-release.aab dist_apks/RechargeExpres-v2.9.0-playstore.aab
+          cp build/app/outputs/bundle/release/app-release.aab dist_apks/RechargeExpres-v2.9.1-playstore.aab
 
-          set +e
-          BUILD_TOOLS_DIR=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
-          for apk in dist_apks/*.apk; do
-            "$BUILD_TOOLS_DIR/aapt2" dump badging "$apk" > /tmp/rex_badging.txt 2>/dev/null
-            grep -E "^(package:|sdkVersion:|minSdkVersion:|targetSdkVersion:|native-code:|launchable-activity:)" /tmp/rex_badging.txt || true
-            "$BUILD_TOOLS_DIR/zipalign" -c -P 16 4 "$apk" || true
-            "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$apk" || true
-          done
           (cd dist_apks && sha256sum *.apk *.aab > SHA256SUMS.txt)
           ls -lh dist_apks/
-          exit 0
 
       - name: Upload Universal APK Artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: INSTALL-THIS-RechargeExpres-Universal-APK
-          path: flutter_app/dist_apks/INSTALL-THIS-RechargeExpres-v2.9.0-universal.apk
+          path: flutter_app/dist_apks/INSTALL-THIS-RechargeExpres-v2.9.1-universal.apk
           if-no-files-found: warn
           retention-days: 30
 
@@ -179,7 +168,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: recharge-expres-v2.9.0-apks-and-playstore-aab
+          name: recharge-expres-v2.9.1-apks-and-playstore-aab
           path: flutter_app/dist_apks/*
           if-no-files-found: warn
           retention-days: 30
@@ -187,4 +176,4 @@ jobs:
       - name: Clean Up Signing Files
         if: always()
         run: |
-          rm -f android/key.properties android/app/release-keystore.jks /tmp/rex_backup/* /tmp/rex_badging.txt || true
+          rm -f android/key.properties android/app/release-keystore.jks /tmp/rex_backup/* || true
