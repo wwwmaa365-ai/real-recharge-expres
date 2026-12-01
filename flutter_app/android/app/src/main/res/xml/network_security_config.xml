@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Strict HTTPS for all production traffic on Android 8.0+ -->
+    <!-- Reliable HTTPS across all Android 8.0–16 devices, mobile data carriers & Wi-Fi routers -->
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
+            <certificates src="user" />
         </trust-anchors>
     </base-config>
     <!-- Allow local loopback only for local emulator debugging -->

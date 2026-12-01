@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import '../../../../core/services/auth_session_service.dart';
 import '../../../../core/services/native_sound_voice_service.dart';
+import '../../../../core/services/network_connectivity_service.dart';
+import '../../../../core/widgets/no_internet_connection_widget.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
   final AppUserSession session;
@@ -78,8 +80,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen>
   final List<int> _quickMobileAmounts = const [10, 50, 100, 199, 299, 500];
   final List<int> _quickDthAmounts = const [100, 149, 200, 259, 399, 500];
 
-  // Populated strictly from live backend database — zero fake transactions
+  // Populated from live backend database & persisted local cache — zero fake transactions
   final List<Map<String, dynamic>> _transactions = [];
+
+  // In-flight idempotency guard so retries or rapid taps never duplicate a recharge
+  final Set<String> _inFlightPaymentFingerprints = <String>{};
 
   final List<Map<String, dynamic>> _services = const [
     {
@@ -155,6 +160,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen>
       _walletBalance = widget.initialWalletBalance!;
       _hasLoadedInitialWallet = true;
     }
+    NetworkConnectivityService.instance
+        .registerOnInternetRestored(_handleInternetRestored);
+    _hydrateCachedWalletAndTransactions();
     _initializeGatewaySafely();
     _foregroundWalletSyncTimer = Timer.periodic(
       const Duration(seconds: 20),
@@ -166,9 +174,40 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen>
     );
   }
 
+  Future<void> _hydrateCachedWalletAndTransactions() async {
+    final cachedBal = await AuthSessionService.loadCachedWalletBalance(_userId);
+    final cachedTxns = await AuthSessionService.loadCachedTransactions(_userId);
+    if (!mounted) return;
+    setState(() {
+      if (cachedBal != null && !_hasLoadedInitialWallet) {
+        _walletBalance = cachedBal;
+        _hasLoadedInitialWallet = true;
+      }
+      if (_transactions.isEmpty && cachedTxns.isNotEmpty) {
+        _transactions.addAll(cachedTxns);
+      }
+    });
+  }
+
+  Future<void> _handleInternetRestored() async {
+    if (!mounted) return;
+    await _initializeGatewaySafely(silent: true);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Internet connection restored · Wallet & transactions synced automatically.',
+        ),
+        backgroundColor: Color(0xFF059669),
+        duration: Duration(seconds: 3),
+      ),
+    );
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
+      NetworkConnectivityService.instance.verifyInternetAndGateway(force: true);
       _initializeGatewaySafely(silent: true);
     }
   }
@@ -176,6 +215,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    NetworkConnectivityService.instance
+        .unregisterOnInternetRestored(_handleInternetRestored);
     _foregroundWalletSyncTimer?.cancel();
     _mobileController.dispose();
     _mobileAmountController.dispose();
@@ -236,6 +277,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen>
     } else {
       _transactions.insert(0, txn);
     }
+    AuthSessionService.saveCachedTransactions(_userId, _transactions);
   }
 
   /// Safe startup, pull-to-refresh, and background-resume sync with automatic network retry.
@@ -317,6 +359,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen>
               }
             });
 
+            AuthSessionService.saveCachedWalletBalance(_userId, _walletBalance);
+            AuthSessionService.saveCachedTransactions(_userId, _transactions);
+
             if (creditedDelta != null && creditedDelta > 0) {
               NativeSoundVoiceService.announceWalletMoneyReceived(
                 creditedAmount: creditedDelta,
@@ -338,15 +383,19 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen>
       }
     }
 
+    final netDiag = await NetworkConnectivityService.instance
+        .verifyInternetAndGateway(force: false);
+
     if (mounted) {
       setState(() {
         if (!_hasLoadedInitialWallet) {
           _walletBalance = widget.initialWalletBalance ?? 2500.0;
           _hasLoadedInitialWallet = true;
         }
-        _isBackendOnline = true;
-        _connectionBanner =
-            'Signed in as ${widget.session.fullName} (${widget.session.mobile})';
+        _isBackendOnline = netDiag.hasDeviceInternet;
+        _connectionBanner = netDiag.hasDeviceInternet
+            ? 'Online (${NetworkConnectivityService.instance.transportDisplayLabel}) · Signed in as ${widget.session.fullName}'
+            : 'No internet signal · Viewing cached wallet & history';
         _isInitializing = false;
         _isRefreshingHistory = false;
       });
@@ -589,6 +638,14 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen>
     required String targetIdentifier,
     required double amount,
   }) async {
+    final String paymentFingerprint =
+        '$serviceCategory:$operatorId:${targetIdentifier.trim()}:${amount.toStringAsFixed(2)}';
+    if (_isProcessingPayment ||
+        _inFlightPaymentFingerprints.contains(paymentFingerprint)) {
+      return;
+    }
+
+    _inFlightPaymentFingerprints.add(paymentFingerprint);
     setState(() => _isProcessingPayment = true);
     // Stable unique IDs generated ONCE per user intent — retries always send the exact same
     // transactionId + clientRequestId so the backend never creates a duplicate recharge.
@@ -670,6 +727,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen>
           if (data['walletBalance'] is num) {
             _walletBalance = (data['walletBalance'] as num).toDouble();
             _hasLoadedInitialWallet = true;
+            AuthSessionService.saveCachedWalletBalance(_userId, _walletBalance);
           }
           if (serverTxn != null) {
             _upsertTransaction(serverTxn);
@@ -738,7 +796,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen>
           );
         }
       }
-    } catch (_) {
+    } catch (err) {
+      final diag = NetworkConnectivityService.instance.classifyException(err);
       // Safe post-error check: ask backend status for generatedTxnId in case request landed before drop
       final recovered = await _checkTransactionStatus(generatedTxnId);
       if (mounted && recovered != null && recovered['transaction'] is Map) {
@@ -752,10 +811,13 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen>
               'Recovered live transaction status after network interruption.',
         );
       } else if (mounted) {
+        await NetworkConnectivityService.instance
+            .verifyInternetAndGateway(force: true);
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Slow or interrupted internet (Ref: $generatedTxnId). Check Transaction History before retrying.',
+              '${diag.userMessage} (Ref: $generatedTxnId · No duplicate charge).',
             ),
             backgroundColor: const Color(0xFFD97706),
             duration: const Duration(seconds: 5),
@@ -764,6 +826,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen>
         _initializeGatewaySafely(silent: true);
       }
     } finally {
+      _inFlightPaymentFingerprints.remove(paymentFingerprint);
       if (mounted) {
         setState(() => _isProcessingPayment = false);
       }
@@ -1243,6 +1306,35 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen>
           ],
         ),
         actions: [
+          AnimatedBuilder(
+            animation: NetworkConnectivityService.instance,
+            builder: (context, _) {
+              final online = NetworkConnectivityService.instance.hasInternet;
+              return IconButton(
+                tooltip: online
+                    ? 'Connected (${NetworkConnectivityService.instance.transportDisplayLabel})'
+                    : 'No Internet Connection · Tap to Retry',
+                onPressed: () {
+                  if (!online) {
+                    NoInternetConnectionSheet.show(
+                      context,
+                      onRetrySuccess: _initializeGatewaySafely,
+                    );
+                  } else {
+                    NetworkConnectivityService.instance
+                        .verifyInternetAndGateway(force: true);
+                    _initializeGatewaySafely();
+                  }
+                },
+                icon: Icon(
+                  online ? Icons.wifi_rounded : Icons.wifi_off_rounded,
+                  color: online
+                      ? const Color(0xFF059669)
+                      : const Color(0xFFDC2626),
+                ),
+              );
+            },
+          ),
           IconButton(
             tooltip: 'Refresh Wallet & History',
             onPressed: _initializeGatewaySafely,
@@ -1260,38 +1352,48 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen>
         ],
       ),
       body: SafeArea(
-        child: _isInitializing
-            ? const Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CircularProgressIndicator(),
-                    SizedBox(height: 12),
-                    Text(
-                      'Loading your Recharge Expres wallet...',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ],
-                ),
-              )
-            : LayoutBuilder(
-                builder: (context, constraints) {
-                  final double width = constraints.maxWidth;
-                  final double horizontalPad = width < 360 ? 12 : 16;
-                  return Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 740),
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 220),
-                        child: KeyedSubtree(
-                          key: ValueKey('tab_$_currentTab'),
-                          child: _buildCurrentTabBody(width, horizontalPad),
-                        ),
+        child: Column(
+          children: [
+            NoInternetConnectionBanner(
+              onRetrySuccess: _initializeGatewaySafely,
+            ),
+            Expanded(
+              child: _isInitializing
+                  ? const Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CircularProgressIndicator(),
+                          SizedBox(height: 12),
+                          Text(
+                            'Loading your Recharge Expres wallet...',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ],
                       ),
+                    )
+                  : LayoutBuilder(
+                      builder: (context, constraints) {
+                        final double width = constraints.maxWidth;
+                        final double horizontalPad = width < 360 ? 12 : 16;
+                        return Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 740),
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 220),
+                              child: KeyedSubtree(
+                                key: ValueKey('tab_$_currentTab'),
+                                child:
+                                    _buildCurrentTabBody(width, horizontalPad),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
                     ),
-                  );
-                },
-              ),
+            ),
+          ],
+        ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentTab,

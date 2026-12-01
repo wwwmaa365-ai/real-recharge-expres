@@ -131,6 +131,18 @@ class AuthSessionService {
     return backendBaseUrl.replaceAll(RegExp(r'/+$'), '');
   }
 
+  static Future<List<String>> getCandidateBackendUrls() async {
+    final active = await getActiveBackendUrl();
+    final urls = <String>[active];
+    const preUrl =
+        'https://ais-pre-izl5juzittrueykhqnofao-662502369012.asia-east1.run.app';
+    const devUrl =
+        'https://ais-dev-izl5juzittrueykhqnofao-662502369012.asia-east1.run.app';
+    if (!urls.contains(preUrl)) urls.add(preUrl);
+    if (!urls.contains(devUrl)) urls.add(devUrl);
+    return urls;
+  }
+
   static Future<void> setCustomBackendUrl(String url) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -140,6 +152,57 @@ class AuthSessionService {
       } else {
         await prefs.setString(_customBackendUrlKey, clean);
       }
+    } catch (_) {}
+  }
+
+  static Future<double?> loadCachedWalletBalance(String userId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getDouble('rex_cached_wallet_$userId');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> saveCachedWalletBalance(
+    String userId,
+    double balance,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setDouble('rex_cached_wallet_$userId', balance);
+    } catch (_) {}
+  }
+
+  static Future<List<Map<String, dynamic>>> loadCachedTransactions(
+    String userId,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('rex_cached_txns_$userId');
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          return decoded
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+      }
+    } catch (_) {}
+    return <Map<String, dynamic>>[];
+  }
+
+  static Future<void> saveCachedTransactions(
+    String userId,
+    List<Map<String, dynamic>> transactions,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'rex_cached_txns_$userId',
+        jsonEncode(transactions),
+      );
     } catch (_) {}
   }
 

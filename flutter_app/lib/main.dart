@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'core/services/auth_session_service.dart';
 import 'core/services/native_sound_voice_service.dart';
+import 'core/services/network_connectivity_service.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/presentation/screens/login_register_screen.dart';
 import 'features/home/presentation/screens/customer_home_screen.dart';
@@ -110,6 +111,7 @@ class _RechargeExpresAppState extends State<RechargeExpresApp> {
       AuthSessionService.loadDarkMode(),
       AuthSessionService.loadSavedSession(),
       NativeSoundVoiceService.loadPreferences(),
+      NetworkConnectivityService.instance.initialize(),
       Future<void>.delayed(const Duration(milliseconds: 850)),
     ]);
 

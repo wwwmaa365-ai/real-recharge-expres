@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../../core/services/auth_session_service.dart';
+import '../../../../core/services/network_connectivity_service.dart';
+import '../../../../core/widgets/no_internet_connection_widget.dart';
 
 class LoginRegisterScreen extends StatefulWidget {
   final bool isDarkMode;
@@ -90,6 +92,7 @@ class _LoginRegisterScreenState extends State<LoginRegisterScreen> {
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final netService = NetworkConnectivityService.instance;
 
     return Scaffold(
       body: SafeArea(
@@ -109,8 +112,78 @@ class _LoginRegisterScreenState extends State<LoginRegisterScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
+                          AnimatedBuilder(
+                            animation: netService,
+                            builder: (context, _) {
+                              final bool online = netService.hasInternet;
+                              return InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: () {
+                                  if (!online) {
+                                    NoInternetConnectionSheet.show(
+                                      context,
+                                      onRetrySuccess: () =>
+                                          setState(() => _errorBanner = null),
+                                    );
+                                  } else {
+                                    netService.verifyInternetAndGateway(
+                                      force: true,
+                                    );
+                                  }
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: online
+                                        ? const Color(0xFF059669)
+                                            .withOpacity(0.12)
+                                        : const Color(0xFFDC2626)
+                                            .withOpacity(0.12),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: online
+                                          ? const Color(0xFF10B981)
+                                              .withOpacity(0.4)
+                                          : const Color(0xFFEF4444)
+                                              .withOpacity(0.4),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        online
+                                            ? Icons.wifi_rounded
+                                            : Icons.wifi_off_rounded,
+                                        size: 14,
+                                        color: online
+                                            ? const Color(0xFF059669)
+                                            : const Color(0xFFDC2626),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        online
+                                            ? 'Online · ${netService.transportDisplayLabel}'
+                                            : 'Offline · Tap to Retry',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: online
+                                              ? const Color(0xFF059669)
+                                              : const Color(0xFFDC2626),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
                           IconButton(
                             tooltip: widget.isDarkMode
                                 ? 'Switch to Light Mode'
@@ -123,6 +196,10 @@ class _LoginRegisterScreenState extends State<LoginRegisterScreen> {
                             ),
                           ),
                         ],
+                      ),
+                      NoInternetConnectionBanner(
+                        onRetrySuccess: () =>
+                            setState(() => _errorBanner = null),
                       ),
                       Container(
                         padding: const EdgeInsets.all(22),
