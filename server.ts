@@ -101,6 +101,36 @@ export interface MobileUserAccountRecord {
   createdAt: string;
 }
 
+export interface AddMoneyRequestRecord {
+  requestId: string;
+  userId: string;
+  userDisplayName: string;
+  amount: number;
+  paymentMethod: string;
+  utrNumber: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  remarks: string;
+  verifiedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminAuditLogRecord {
+  logId: string;
+  adminUid: string;
+  actionType:
+    | 'ADD_MONEY_APPROVED'
+    | 'ADD_MONEY_REJECTED'
+    | 'WALLET_ADJUSTMENT'
+    | 'RECHARGE_REFUND'
+    | 'SYSTEM_CONFIG_UPDATE';
+  targetUserId: string;
+  referenceId: string;
+  amount: number;
+  details: string;
+  createdAt: string;
+}
+
 interface GatewayPersistentStore {
   environment: PaytmEnvironmentMode;
   websiteName: string;
@@ -117,6 +147,8 @@ interface GatewayPersistentStore {
   refundedTransactionIds: string[];
   cashbackCreditedTransactionIds: string[];
   mobileAccounts: MobileUserAccountRecord[];
+  addMoneyRequests: AddMoneyRequestRecord[];
+  adminAuditLogs: AdminAuditLogRecord[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -216,6 +248,12 @@ function loadStore(): GatewayPersistentStore {
       if (!Array.isArray(parsed.mobileAccounts)) {
         parsed.mobileAccounts = [];
       }
+      if (!Array.isArray(parsed.addMoneyRequests)) {
+        parsed.addMoneyRequests = [];
+      }
+      if (!Array.isArray(parsed.adminAuditLogs)) {
+        parsed.adminAuditLogs = [];
+      }
       saveStore(parsed);
       return parsed;
     }
@@ -291,6 +329,7 @@ function loadStore(): GatewayPersistentStore {
     creditedBankUtrs: ['632490184711', 'UTR63201894012'],
     walletBalances: {
       guest_preview: 2450,
+      'usr-sanjit-01': 2500,
       main_business_wallet: 185000,
     },
     rechargeTransactions: [],
@@ -299,6 +338,8 @@ function loadStore(): GatewayPersistentStore {
     refundedTransactionIds: [],
     cashbackCreditedTransactionIds: [],
     mobileAccounts: [],
+    addMoneyRequests: [],
+    adminAuditLogs: [],
   };
   saveStore(initial);
   return initial;
@@ -2161,6 +2202,12 @@ async function startServer() {
       walletLedger: isAuthorizedAdmin
         ? gatewayStore.walletLedger.slice(0, 100)
         : [],
+      addMoneyRequests: isAuthorizedAdmin
+        ? gatewayStore.addMoneyRequests.slice(0, 100)
+        : [],
+      adminAuditLogs: isAuthorizedAdmin
+        ? gatewayStore.adminAuditLogs.slice(0, 100)
+        : [],
       adminRechargeSummary: isAuthorizedAdmin
         ? computeAdminRechargeSummary(serverRechargeTransactions)
         : null,
@@ -2171,6 +2218,305 @@ async function startServer() {
       saralWebhookLogs: isAuthorizedAdmin ? saralWebhookLogs : [],
     });
   });
+
+  // 10a. GET Trusted Backend Wallet Balance & Customer Add-Money Requests
+  app.get('/api/wallet/:userId', (req: Request, res: Response) => {
+    const userId = String(req.params.userId || '').trim();
+    if (!userId) {
+      res.status(400).json({ success: false, message: 'userId is required.' });
+      return;
+    }
+    const balance = gatewayStore.walletBalances[userId] ?? 2500;
+    const requests = gatewayStore.addMoneyRequests
+      .filter((r) => r.userId === userId)
+      .slice(0, 30);
+    const ledger = gatewayStore.walletLedger
+      .filter((e) => e.userId === userId)
+      .slice(0, 50);
+
+    res.json({
+      success: true,
+      userId,
+      balance,
+      walletBalance: balance,
+      addMoneyRequests: requests,
+      walletLedger: ledger,
+    });
+  });
+
+  // 10a-2. POST Submit Customer Add Money Request (Saved as PENDING — NEVER increases wallet balance immediately)
+  const handleCreateAddMoneyRequest = (req: Request, res: Response) => {
+    const bearerAuth = verifyMobileBearerAuth(req);
+    const body = (req.body || {}) as {
+      userId?: string;
+      userDisplayName?: string;
+      amount?: number;
+      method?: string;
+      paymentMethod?: string;
+      utrNumber?: string;
+      remarks?: string;
+    };
+
+    const userId =
+      bearerAuth.valid && bearerAuth.payload
+        ? bearerAuth.payload.userId
+        : String(body.userId || 'usr-sanjit-01').trim();
+    const userDisplayName = String(
+      body.userDisplayName ||
+        (bearerAuth.valid && bearerAuth.payload
+          ? bearerAuth.payload.mobile || bearerAuth.payload.userId
+          : 'SANJIT BADYAKAR')
+    )
+      .trim()
+      .slice(0, 100);
+    const parsedAmount = Number(body.amount);
+    const rawUtr = String(body.utrNumber || '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, '');
+    const utrNumber =
+      rawUtr.length >= 6
+        ? rawUtr
+        : `UTR${Date.now().toString().slice(-9)}${Math.floor(10 + Math.random() * 89)}`;
+    const paymentMethod = String(
+      body.paymentMethod || body.method || 'UPI_QR'
+    ).slice(0, 40);
+    const remarks = String(
+      body.remarks || 'Customer Add Money Request (Pending Verification)'
+    ).slice(0, 240);
+
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 10 || parsedAmount > 500000) {
+      res.status(400).json({
+        success: false,
+        code: 'INVALID_ADD_MONEY_AMOUNT',
+        message: 'Enter a valid Add Money amount between ₹10 and ₹5,00,000.',
+      });
+      return;
+    }
+
+    // Prevent duplicate UTR submissions
+    const existingUtr = gatewayStore.addMoneyRequests.find(
+      (r) =>
+        r.utrNumber.toLowerCase() === utrNumber.toLowerCase() &&
+        r.status !== 'REJECTED'
+    );
+    if (existingUtr || gatewayStore.creditedBankUtrs.includes(utrNumber)) {
+      res.status(409).json({
+        success: false,
+        code: 'DUPLICATE_UTR_BLOCKED',
+        message: `UTR / Reference ${utrNumber} has already been submitted or credited.`,
+      });
+      return;
+    }
+
+    const requestId = `AMR_${Date.now()}_${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    const nowIso = new Date().toISOString();
+
+    const newRequest: AddMoneyRequestRecord = {
+      requestId,
+      userId,
+      userDisplayName,
+      amount: Number(parsedAmount.toFixed(2)),
+      paymentMethod,
+      utrNumber,
+      status: 'PENDING',
+      remarks,
+      verifiedBy: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    gatewayStore.addMoneyRequests.unshift(newRequest);
+    saveStore(gatewayStore);
+
+    const currentBalance = gatewayStore.walletBalances[userId] ?? 2500;
+
+    res.status(201).json({
+      ok: true,
+      success: true,
+      status: 'PENDING',
+      walletCredited: false,
+      requestId,
+      request: newRequest,
+      walletBalance: currentBalance,
+      newBalance: currentBalance, // Explicitly unchanged until verified!
+      message: `Add Money request ${requestId} for ₹${parsedAmount.toFixed(2)} (UTR: ${utrNumber}) submitted with status PENDING. Your wallet balance will update once verified by the payment gateway or admin.`,
+    });
+  };
+
+  app.post('/api/wallet/add-money-request', handleCreateAddMoneyRequest);
+  app.post('/api/wallet/add', handleCreateAddMoneyRequest);
+
+  app.get('/api/wallet/add-money-requests', (req: Request, res: Response) => {
+    const userId = String(req.query.userId || '').trim();
+    const adminEmail = String(
+      req.headers['x-admin-email'] || req.query.adminEmail || ''
+    )
+      .trim()
+      .toLowerCase();
+    const isAuthorizedAdmin = adminEmail === 'www.maa365@gmail.com';
+    const list = isAuthorizedAdmin
+      ? gatewayStore.addMoneyRequests
+      : gatewayStore.addMoneyRequests.filter((r) => r.userId === userId);
+    res.json({
+      success: true,
+      requests: list.slice(0, 100),
+    });
+  });
+
+  // 10a-3. POST Admin Approve or Reject Add Money Request (Requires Admin Authorization + Idempotent Ledger Credit + Audit Log)
+  app.post(
+    '/api/admin/add-money-requests/:requestId/review',
+    (req: Request, res: Response) => {
+      const adminEmail = String(
+        req.headers['x-admin-email'] ||
+          req.body?.adminEmail ||
+          req.query.adminEmail ||
+          ''
+      )
+        .trim()
+        .toLowerCase();
+      if (adminEmail !== 'www.maa365@gmail.com') {
+        res.status(403).json({
+          success: false,
+          code: 'ADMIN_AUTHORIZATION_REQUIRED',
+          message:
+            'Only an authenticated and authorized admin (www.maa365@gmail.com) can approve or reject Add Money requests.',
+        });
+        return;
+      }
+
+      const requestId = String(req.params.requestId || '').trim();
+      const decisionRaw = String(req.body?.decision || '').trim().toUpperCase();
+      const decision: 'APPROVED' | 'REJECTED' | null =
+        decisionRaw === 'APPROVED' || decisionRaw === 'APPROVE'
+          ? 'APPROVED'
+          : decisionRaw === 'REJECTED' || decisionRaw === 'REJECT'
+            ? 'REJECTED'
+            : null;
+      const adminRemarks = String(
+        req.body?.remarks ||
+          (decision === 'APPROVED'
+            ? 'UTR verified by Admin — Wallet Credited'
+            : 'UTR verification failed — Request Rejected')
+      )
+        .trim()
+        .slice(0, 240);
+
+      if (!requestId || !decision) {
+        res.status(400).json({
+          success: false,
+          message: 'Valid requestId and decision (APPROVED or REJECTED) are required.',
+        });
+        return;
+      }
+
+      const reqRecord = gatewayStore.addMoneyRequests.find(
+        (r) => r.requestId === requestId
+      );
+      if (!reqRecord) {
+        res.status(404).json({
+          success: false,
+          message: `Add Money request ${requestId} not found.`,
+        });
+        return;
+      }
+
+      if (reqRecord.status !== 'PENDING') {
+        res.status(409).json({
+          success: false,
+          code: 'REQUEST_ALREADY_FINALIZED',
+          message: `Add Money request ${requestId} is already ${reqRecord.status}. Duplicate approval prevented.`,
+        });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const currentBal = gatewayStore.walletBalances[reqRecord.userId] ?? 2500;
+      let nextBal = currentBal;
+
+      if (decision === 'APPROVED') {
+        if (
+          gatewayStore.creditedOrderIds.includes(requestId) ||
+          gatewayStore.creditedBankUtrs.includes(reqRecord.utrNumber)
+        ) {
+          res.status(409).json({
+            success: false,
+            code: 'DUPLICATE_CREDIT_PREVENTED',
+            message: `UTR ${reqRecord.utrNumber} or Request ${requestId} has already been credited.`,
+          });
+          return;
+        }
+
+        nextBal = Number((currentBal + reqRecord.amount).toFixed(2));
+        gatewayStore.walletBalances[reqRecord.userId] = nextBal;
+        gatewayStore.creditedOrderIds.push(requestId);
+        gatewayStore.creditedBankUtrs.push(reqRecord.utrNumber);
+
+        const ledgerEntry: PersistentWalletLedgerEntry = {
+          entryId: `LED_ADD_${requestId}`,
+          userId: reqRecord.userId,
+          transactionId: requestId,
+          entryType: 'CREDIT',
+          amount: reqRecord.amount,
+          balanceBefore: currentBal,
+          balanceAfter: nextBal,
+          remarks: `Approved Add Money Request ${requestId} (UTR: ${reqRecord.utrNumber}) · ${adminRemarks}`,
+          createdAt: nowIso,
+        };
+        gatewayStore.walletLedger.unshift(ledgerEntry);
+      }
+
+      reqRecord.status = decision;
+      reqRecord.remarks = adminRemarks;
+      reqRecord.verifiedBy = adminEmail;
+      reqRecord.updatedAt = nowIso;
+
+      const auditLog: AdminAuditLogRecord = {
+        logId: `AUD_${Date.now()}_${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        adminUid: adminEmail,
+        actionType:
+          decision === 'APPROVED' ? 'ADD_MONEY_APPROVED' : 'ADD_MONEY_REJECTED',
+        targetUserId: reqRecord.userId,
+        referenceId: requestId,
+        amount: reqRecord.amount,
+        details: `${decision} Add Money Request ${requestId} for ${reqRecord.userDisplayName} (₹${reqRecord.amount.toFixed(2)}, UTR: ${reqRecord.utrNumber}) · ${adminRemarks}`,
+        createdAt: nowIso,
+      };
+      gatewayStore.adminAuditLogs.unshift(auditLog);
+      saveStore(gatewayStore);
+
+      const backendVerificationEvent =
+        decision === 'APPROVED'
+          ? {
+              eventId: `EVT_WLT_CREDIT_${requestId}`,
+              eventType: 'WALLET_CREDIT_SUCCESS' as const,
+              verifiedByBackend: true,
+              idempotentFirstTrigger: true,
+              orderId: requestId,
+              txnId: requestId,
+              bankTxnId: reqRecord.utrNumber,
+              customerId: reqRecord.userId,
+              targetWallet: 'customer_wallet' as const,
+              creditedAmount: reqRecord.amount,
+              updatedWalletBalance: nextBal,
+              paymentMode: reqRecord.paymentMethod,
+              timestamp: nowIso,
+            }
+          : null;
+
+      res.json({
+        success: true,
+        request: reqRecord,
+        walletBalance: nextBal,
+        auditLog,
+        backendVerificationEvent,
+        message:
+          decision === 'APPROVED'
+            ? `Approved Request ${requestId}: Credited ₹${reqRecord.amount.toFixed(2)} to ${reqRecord.userDisplayName}'s wallet. New balance: ₹${nextBal.toFixed(2)}.`
+            : `Rejected Request ${requestId} (${adminRemarks}). Wallet balance unchanged.`,
+      });
+    }
+  );
 
   // 10b. GET Filtered Transaction History (User-scoped or Authorized Admin)
   app.get('/api/transactions', (req: Request, res: Response) => {
@@ -2275,6 +2621,23 @@ async function startServer() {
   });
 
   app.post('/api/system/config', (req: Request, res: Response) => {
+    const adminEmail = String(
+      req.headers['x-admin-email'] ||
+        req.body?.adminEmail ||
+        req.query.adminEmail ||
+        ''
+    )
+      .trim()
+      .toLowerCase();
+    if (adminEmail && adminEmail !== 'www.maa365@gmail.com') {
+      res.status(403).json({
+        success: false,
+        code: 'ADMIN_AUTHORIZATION_REQUIRED',
+        message: 'Only authorized admin (www.maa365@gmail.com) can modify system configuration.',
+      });
+      return;
+    }
+
     const body = (req.body || {}) as Partial<typeof runtimeAdminConfig> & {
       apiProviderSlot?: string;
       apiProviderUpdate?: Partial<ApiProviderConfigSlot>;
@@ -2327,6 +2690,19 @@ async function startServer() {
         body.dthOperatorEnabled;
     }
 
+    const nowIso = new Date().toISOString();
+    gatewayStore.adminAuditLogs.unshift({
+      logId: `AUD_CFG_${Date.now()}_${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+      adminUid: adminEmail || 'www.maa365@gmail.com',
+      actionType: 'SYSTEM_CONFIG_UPDATE',
+      targetUserId: 'SYSTEM',
+      referenceId: body.apiProviderSlot || body.dthOperatorId || 'GLOBAL_CONFIG',
+      amount: 0,
+      details: `Updated system config (${Object.keys(body).join(', ') || 'settings'})`,
+      createdAt: nowIso,
+    });
+    saveStore(gatewayStore);
+
     const usersWithBalances = runtimeAdminConfig.managedUsers.map((u) => ({
       ...u,
       walletBalance: gatewayStore.walletBalances[u.uid] ?? 0,
@@ -2339,11 +2715,30 @@ async function startServer() {
         ...runtimeAdminConfig,
         managedUsers: usersWithBalances,
       },
+      adminAuditLogs: gatewayStore.adminAuditLogs.slice(0, 100),
     });
   });
 
-  // 11. POST Admin User Wallet Balance Adjustment / Account Toggle
+  // 11. POST Admin User Wallet Balance Adjustment / Account Toggle (Requires Admin Authorization + Audit Log + Immutable Ledger)
   app.post('/api/admin/users/wallet-adjust', (req: Request, res: Response) => {
+    const adminEmail = String(
+      req.headers['x-admin-email'] ||
+        req.body?.adminEmail ||
+        req.query.adminEmail ||
+        ''
+    )
+      .trim()
+      .toLowerCase();
+    if (adminEmail !== 'www.maa365@gmail.com') {
+      res.status(403).json({
+        success: false,
+        code: 'ADMIN_AUTHORIZATION_REQUIRED',
+        message:
+          'Only an authenticated and authorized admin (www.maa365@gmail.com) can perform manual wallet adjustments.',
+      });
+      return;
+    }
+
     const {
       uid,
       action = 'credit',
@@ -2374,6 +2769,8 @@ async function startServer() {
     const parsedAmt = Number(amount);
     const currentBal = gatewayStore.walletBalances[uid] ?? 0;
     let nextBal = currentBal;
+    const creditRef = `ADM_${action.toUpperCase()}_${Date.now()}`;
+    const nowIso = new Date().toISOString();
 
     if (Number.isFinite(parsedAmt) && parsedAmt > 0) {
       if (action === 'debit' && currentBal < parsedAmt) {
@@ -2388,11 +2785,32 @@ async function startServer() {
           ? Number((currentBal + parsedAmt).toFixed(2))
           : Number((currentBal - parsedAmt).toFixed(2));
       gatewayStore.walletBalances[uid] = nextBal;
+
+      gatewayStore.walletLedger.unshift({
+        entryId: `LED_${creditRef}`,
+        userId: uid,
+        transactionId: creditRef,
+        entryType: action === 'credit' ? 'CREDIT' : 'DEBIT',
+        amount: Number(parsedAmt.toFixed(2)),
+        balanceBefore: currentBal,
+        balanceAfter: nextBal,
+        remarks: `Admin ${action.toUpperCase()}: ${remarks}`,
+        createdAt: nowIso,
+      });
+
+      gatewayStore.adminAuditLogs.unshift({
+        logId: `AUD_${Date.now()}_${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        adminUid: adminEmail,
+        actionType: 'WALLET_ADJUSTMENT',
+        targetUserId: uid,
+        referenceId: creditRef,
+        amount: Number(parsedAmt.toFixed(2)),
+        details: `Admin ${action.toUpperCase()} ₹${parsedAmt.toFixed(2)} for ${user.fullName} (${uid}). Balance ₹${currentBal.toFixed(2)} -> ₹${nextBal.toFixed(2)}. Remarks: ${remarks}`,
+        createdAt: nowIso,
+      });
       saveStore(gatewayStore);
     }
 
-    const creditRef = `ADM_CRD_${Date.now()}`;
-    const nowIso = new Date().toISOString();
     const backendVerificationEvent =
       action === 'credit' && Number.isFinite(parsedAmt) && parsedAmt > 0
         ? {
@@ -2423,6 +2841,8 @@ async function startServer() {
         walletBalance: nextBal,
       },
       walletBalances: gatewayStore.walletBalances,
+      walletLedger: gatewayStore.walletLedger.slice(0, 100),
+      adminAuditLogs: gatewayStore.adminAuditLogs.slice(0, 100),
       backendVerificationEvent,
     });
   });
@@ -3124,32 +3544,17 @@ async function startServer() {
       return;
     }
 
-    const {
-      userId: bodyUserId = 'guest_preview',
-      serviceCategory = 'mobile',
-      operatorId = 'jio',
-      operatorName = 'Reliance Jio',
-      targetIdentifier = '',
-      circle = 'West Bengal',
-      amount = 0,
-      confirmedAmount,
-      planDescription = '',
-      provider_id,
-      service_id = '1',
-      optional_1 = '',
-      optional_2 = '',
-      optional_3 = '',
-      optional_4 = '',
-      optional_5 = '',
-      paymentMethod = 'Wallet',
-      clientRequestId = '',
-      transactionId: requestedTxnId = '',
-    } = req.body as {
+    const rawBody = (req.body || {}) as {
       userId?: string;
       serviceCategory?: string;
+      service?: string;
       operatorId?: string;
       operatorName?: string;
+      operator?: string;
+      operatorCode?: string;
       targetIdentifier?: string;
+      target?: string;
+      mobileNumber?: string;
       circle?: string;
       amount?: number;
       confirmedAmount?: number;
@@ -3164,7 +3569,65 @@ async function startServer() {
       paymentMethod?: 'Wallet' | 'PhonePe' | 'Paytm' | 'UPI';
       clientRequestId?: string;
       transactionId?: string;
+      bsnlSubtype?: string;
     };
+
+    const bodyUserId = rawBody.userId || 'guest_preview';
+    const rawService = String(
+      rawBody.serviceCategory || rawBody.service || 'mobile'
+    )
+      .trim()
+      .toLowerCase();
+    const serviceCategory =
+      rawService === 'dth'
+        ? 'dth'
+        : rawService === 'utility' || rawService === 'bbps'
+          ? 'electricity'
+          : rawService;
+    const operatorName = String(
+      rawBody.operatorName || rawBody.operator || 'Reliance Jio'
+    ).trim();
+    const inferredOpId = operatorName.toLowerCase().includes('airtel')
+      ? serviceCategory === 'dth'
+        ? 'airteldth'
+        : 'airtel'
+      : operatorName.toLowerCase().includes('vi') ||
+          operatorName.toLowerCase().includes('vodafone')
+        ? 'vi'
+        : operatorName.toLowerCase().includes('bsnl')
+          ? 'bsnl'
+          : operatorName.toLowerCase().includes('tata')
+            ? 'tataplay'
+            : operatorName.toLowerCase().includes('dish')
+              ? 'dishtv'
+              : operatorName.toLowerCase().includes('sun')
+                ? 'sundirect'
+                : operatorName.toLowerCase().includes('d2h')
+                  ? 'd2h'
+                  : 'jio';
+    const operatorId = String(rawBody.operatorId || inferredOpId)
+      .trim()
+      .toLowerCase();
+    const targetIdentifier = String(
+      rawBody.targetIdentifier || rawBody.target || rawBody.mobileNumber || ''
+    ).trim();
+    const circle = String(rawBody.circle || 'West Bengal').trim();
+    const amount = rawBody.amount ?? 0;
+    const confirmedAmount = rawBody.confirmedAmount;
+    const planDescription = String(
+      rawBody.planDescription ||
+        (rawBody.bsnlSubtype === 'SPECIAL' ? 'BSNL STV Special' : '')
+    ).trim();
+    const provider_id = rawBody.provider_id || rawBody.operatorCode;
+    const service_id = rawBody.service_id || '1';
+    const optional_1 = rawBody.optional_1 || '';
+    const optional_2 = rawBody.optional_2 || '';
+    const optional_3 = rawBody.optional_3 || '';
+    const optional_4 = rawBody.optional_4 || '';
+    const optional_5 = rawBody.optional_5 || '';
+    const paymentMethod = rawBody.paymentMethod || 'Wallet';
+    const clientRequestId = rawBody.clientRequestId || '';
+    const requestedTxnId = rawBody.transactionId || '';
 
     const userId =
       bearerAuth.valid && bearerAuth.payload
@@ -3392,12 +3855,53 @@ async function startServer() {
       saralQueryParams
     );
 
-    const parsed = parseSaralApiResponse(saralCall.rawResponse, {
+    let parsed = parseSaralApiResponse(saralCall.rawResponse, {
       calledLiveApi: saralCall.calledLiveApi,
       isTimeout: saralCall.isTimeout,
       isNetworkError: saralCall.isNetworkError,
       errorMessage: saralCall.errorMessage,
     });
+
+    // Saral Recharge API V1 initially acknowledges accepted orders with data.status = "Pending"
+    // and resolves the operator switch outcome within ~2-6 seconds. Poll RechargeStatus up to
+    // 2 times (at 2.5s and 5.5s) so operator Success/Failed outcomes resolve right away,
+    // while keeping genuinely slow operator responses as PENDING.
+    for (const waitMs of [2500, 3000]) {
+      if (
+        parsed.canonicalStatus !== 'PENDING' ||
+        !saralCall.calledLiveApi ||
+        saralCall.isTimeout ||
+        saralCall.isNetworkError
+      ) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      const followUpStatusCall = await invokeSaralPartnerEndpoint(
+        'RechargeStatus',
+        {
+          api_key: getSaralApiKey(),
+          request_order_id: txnRef,
+        }
+      );
+      if (followUpStatusCall.calledLiveApi && followUpStatusCall.rawResponse) {
+        const followUpParsed = parseSaralApiResponse(
+          followUpStatusCall.rawResponse,
+          {
+            calledLiveApi: followUpStatusCall.calledLiveApi,
+            isTimeout: followUpStatusCall.isTimeout,
+            isNetworkError: followUpStatusCall.isNetworkError,
+            errorMessage: followUpStatusCall.errorMessage,
+            isStatusCheck: true,
+          }
+        );
+        parsed = {
+          ...followUpParsed,
+          apiTransactionId:
+            followUpParsed.apiTransactionId || parsed.apiTransactionId,
+          operatorRefId: followUpParsed.operatorRefId || parsed.operatorRefId,
+        };
+      }
+    }
 
     const updatedIso = new Date().toISOString();
     txnRecord.apiTransactionId = parsed.apiTransactionId;
@@ -4146,13 +4650,18 @@ async function startServer() {
       return;
     }
 
-    const parsedBal = Number(raw.balance);
+    const nestedBalData =
+      raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data)
+        ? (raw.data as Record<string, unknown>)
+        : null;
+    const rawBalVal = nestedBalData?.balance ?? raw.balance;
+    const parsedBal = Number(rawBalVal);
     if (Number.isFinite(parsedBal)) {
       saralPartnerWalletBalance = parsedBal;
     }
     res.json({
       type: String(raw.type || 'success'),
-      balance: Number.isFinite(parsedBal) ? parsedBal : raw.balance ?? 0,
+      balance: Number.isFinite(parsedBal) ? parsedBal : rawBalVal ?? 0,
       detectedServerIp: detectedServerOutboundIp,
       detectedServerIpHistory,
       isSaralIpWhitelisted,

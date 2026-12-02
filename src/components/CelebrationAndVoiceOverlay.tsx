@@ -157,26 +157,41 @@ export const CelebrationAndVoiceOverlay: React.FC<CelebrationOverlayProps> = ({
           ? 'wallet_credit'
           : null;
 
+  const onPollPendingStatusRef = useRef(onPollPendingStatus);
+  onPollPendingStatusRef.current = onPollPendingStatus;
+
   // Automatic 5-second Saral /RechargeStatus polling while PENDING modal is open
   useEffect(() => {
-    if (activeMode !== 'recharge_pending' || !rechargePendingStatus || !onPollPendingStatus) {
+    if (
+      activeMode !== 'recharge_pending' ||
+      !rechargePendingStatus ||
+      !onPollPendingStatusRef.current
+    ) {
       return;
     }
+    const pendingTxnRef = rechargePendingStatus.txnRef;
+    let remaining = 5;
     setPollCountdown(5);
+
     const intervalId = setInterval(() => {
-      setPollCountdown((prev) => {
-        if (prev <= 1) {
+      remaining -= 1;
+      if (remaining <= 0) {
+        remaining = 5;
+        setPollCountdown(5);
+        const pollFn = onPollPendingStatusRef.current;
+        if (pollFn) {
           setIsPollingNow(true);
-          Promise.resolve(onPollPendingStatus(rechargePendingStatus.txnRef)).finally(() => {
+          Promise.resolve(pollFn(pendingTxnRef)).finally(() => {
             setIsPollingNow(false);
           });
-          return 5;
         }
-        return prev - 1;
-      });
+      } else {
+        setPollCountdown(remaining);
+      }
     }, 1000);
+
     return () => clearInterval(intervalId);
-  }, [activeMode, rechargePendingStatus, onPollPendingStatus]);
+  }, [activeMode, rechargePendingStatus?.txnRef]);
 
   const targetAmount = rechargeCelebration
     ? rechargeCelebration.amount

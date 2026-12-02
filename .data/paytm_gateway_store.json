@@ -179,7 +179,10 @@
   "refunds": [],
   "creditedOrderIds": [
     "REX_ORD_20261120_8841",
-    "REX_TEST_1795186163618_7DE9"
+    "REX_TEST_1795186163618_7DE9",
+    "AMR_1796181049394_24B6",
+    "AMR_1796181110219_8D98",
+    "AMR_1796181593278_52EF"
   ],
   "creditedTxnIds": [
     "2026112011121280011016849201",
@@ -188,12 +191,357 @@
   "creditedBankUtrs": [
     "632490184711",
     "UTR63201894012",
-    "795186163621"
+    "795186163621",
+    "796181049392",
+    "796181110217",
+    "796181593276"
   ],
   "walletBalances": {
     "guest_preview": 2475,
     "main_business_wallet": 185000,
     "e2e_test_user": 1350,
-    "user_ramesh_02": 1445
-  }
+    "user_ramesh_02": 1445,
+    "usr-sanjit-01": 3750
+  },
+  "rechargeTransactions": [
+    {
+      "transactionId": "REX18159329117",
+      "txnRef": "REX18159329117",
+      "userId": "usr-sanjit-01",
+      "mobileNumber": "9811428900",
+      "targetIdentifier": "9811428900",
+      "operatorId": "jio",
+      "operatorName": "Jio",
+      "serviceCategory": "mobile",
+      "circle": "Delhi NCR",
+      "planDescription": "Jio Recharge ₹15",
+      "amount": 15,
+      "commission": 0,
+      "saralCommission": 0,
+      "cashbackAmount": 0,
+      "paymentMethod": "Wallet",
+      "apiTransactionId": "RC20261202084953849083267",
+      "saralCompanyOrderId": "RC20261202084953849083267",
+      "operatorRefId": "",
+      "saralProviderId": "8",
+      "saralServiceId": "1",
+      "status": "failed",
+      "canonicalStatus": "FAILED",
+      "failureReason": "Recharge Failed For Rs. 15 Number 9811428900",
+      "saralMessage": "Recharge Failed For Rs. 15 Number 9811428900",
+      "saralRemark": "Recharge Failed For Rs. 15 Number 9811428900",
+      "saralResponseType": "error",
+      "refundStatus": "refunded",
+      "refundTransactionId": "RFD816257089117",
+      "rawApiResponse": {
+        "type": "success",
+        "message": "Get sucessfuly",
+        "provider": "Reliance Jio - Mobile - Api",
+        "provider_name": "Reliance Jio",
+        "data": {
+          "order_id": "RC20261202084953849083267",
+          "created_at": "2026-12-02 08:49:53",
+          "transaction_type": "Recharge",
+          "remark": "Recharge Failed For Rs. 15 Number 9811428900",
+          "path": "Api",
+          "status": "Failed",
+          "operator_id": "",
+          "total_amount": 15,
+          "amount": 14.73,
+          "provider_id": 8,
+          "service_id": 1,
+          "request_order_id": "REX18159329117",
+          "commission": 0.27,
+          "number": "9811428900",
+          "mobile_number": "9101779375",
+          "email_address": "www.maa365@gmail.com",
+          "outlet_name": ".",
+          "first_name": "sanjit",
+          "middle_name": ".",
+          "last_name": "badyakar"
+        },
+        "detectedServerIp": "34.34.244.103",
+        "isSaralIpWhitelisted": true
+      },
+      "statusHistory": [
+        {
+          "status": "PENDING",
+          "source": "INITIATED",
+          "reason": "Transaction created and ₹15.00 debited prior to Saral API dispatch.",
+          "timestamp": "2026-12-02T03:19:53.291Z"
+        },
+        {
+          "status": "PENDING",
+          "source": "SARAL_RECHARGE",
+          "reason": "Recharge For Rs. 15 Number 9811428900",
+          "timestamp": "2026-12-02T03:20:11.140Z"
+        },
+        {
+          "status": "FAILED",
+          "source": "SARAL_STATUS_CHECK",
+          "reason": "Recharge Failed For Rs. 15 Number 9811428900 (Auto-refunded ₹15.00 · Ref: RFD816257089117)",
+          "timestamp": "2026-12-02T03:20:25.708Z"
+        }
+      ],
+      "apiRouteUsed": "PRIMARY_RECHARGE_API",
+      "apiMode": "LIVE_API",
+      "createdAt": "2026-12-02T03:19:53.291Z",
+      "updatedAt": "2026-12-02T03:20:25.708Z"
+    },
+    {
+      "transactionId": "REX18111023786",
+      "txnRef": "REX18111023786",
+      "userId": "usr-sanjit-01",
+      "mobileNumber": "9101779375",
+      "targetIdentifier": "9101779375",
+      "operatorId": "jio",
+      "operatorName": "Jio",
+      "serviceCategory": "mobile",
+      "circle": "Assam",
+      "planDescription": "Jio Recharge ₹15",
+      "amount": 15,
+      "commission": 0,
+      "saralCommission": 0,
+      "cashbackAmount": 0,
+      "paymentMethod": "Wallet",
+      "apiTransactionId": "RC20261202084150671848147",
+      "saralCompanyOrderId": "RC20261202084150671848147",
+      "operatorRefId": "",
+      "saralProviderId": "8",
+      "saralServiceId": "1",
+      "status": "failed",
+      "canonicalStatus": "FAILED",
+      "failureReason": "Recharge Failed For Rs. 15 Number 9101779375",
+      "saralMessage": "Recharge Failed For Rs. 15 Number 9101779375",
+      "saralRemark": "Recharge Failed For Rs. 15 Number 9101779375",
+      "saralResponseType": "error",
+      "refundStatus": "refunded",
+      "refundTransactionId": "RFD815932703786",
+      "rawApiResponse": {
+        "type": "success",
+        "message": "Get sucessfuly",
+        "provider": "Reliance Jio - Mobile - Api",
+        "provider_name": "Reliance Jio",
+        "data": {
+          "order_id": "RC20261202084150671848147",
+          "created_at": "2026-12-02 08:41:50",
+          "transaction_type": "Recharge",
+          "remark": "Recharge Failed For Rs. 15 Number 9101779375",
+          "path": "Api",
+          "status": "Failed",
+          "operator_id": "",
+          "total_amount": 15,
+          "amount": 14.73,
+          "provider_id": 8,
+          "service_id": 1,
+          "request_order_id": "REX18111023786",
+          "commission": 0.27,
+          "number": "9101779375",
+          "mobile_number": "9101779375",
+          "email_address": "www.maa365@gmail.com",
+          "outlet_name": ".",
+          "first_name": "sanjit",
+          "middle_name": ".",
+          "last_name": "badyakar"
+        },
+        "detectedServerIp": "34.34.244.103",
+        "isSaralIpWhitelisted": true
+      },
+      "statusHistory": [
+        {
+          "status": "PENDING",
+          "source": "INITIATED",
+          "reason": "Transaction created and ₹15.00 debited prior to Saral API dispatch.",
+          "timestamp": "2026-12-02T03:11:50.237Z"
+        },
+        {
+          "status": "PENDING",
+          "source": "SARAL_RECHARGE",
+          "reason": "Get sucessfuly",
+          "timestamp": "2026-12-02T03:12:05.451Z"
+        },
+        {
+          "status": "FAILED",
+          "source": "SARAL_STATUS_CHECK",
+          "reason": "Recharge Failed For Rs. 15 Number 9101779375 (Auto-refunded ₹15.00 · Ref: RFD815932703786)",
+          "timestamp": "2026-12-02T03:19:53.270Z"
+        }
+      ],
+      "apiRouteUsed": "PRIMARY_RECHARGE_API",
+      "apiMode": "LIVE_API",
+      "createdAt": "2026-12-02T03:11:50.237Z",
+      "updatedAt": "2026-12-02T03:19:53.270Z"
+    }
+  ],
+  "walletLedger": [
+    {
+      "entryId": "RFD816257089117",
+      "userId": "usr-sanjit-01",
+      "transactionId": "REX18159329117",
+      "entryType": "REFUND",
+      "amount": 15,
+      "balanceAfter": 3750,
+      "remarks": "Auto-refund for failed recharge REX18159329117: Recharge Failed For Rs. 15 Number 9811428900",
+      "createdAt": "2026-12-02T03:20:25.708Z"
+    },
+    {
+      "entryId": "WLD_1796181593291_329117",
+      "userId": "usr-sanjit-01",
+      "transactionId": "REX18159329117",
+      "entryType": "DEBIT",
+      "amount": 15,
+      "balanceAfter": 3735,
+      "remarks": "Recharge debit for Jio (9811428900)",
+      "createdAt": "2026-12-02T03:19:53.291Z"
+    },
+    {
+      "entryId": "LED_ADD_AMR_1796181593278_52EF",
+      "userId": "usr-sanjit-01",
+      "transactionId": "AMR_1796181593278_52EF",
+      "entryType": "CREDIT",
+      "amount": 250,
+      "balanceBefore": 3500,
+      "balanceAfter": 3750,
+      "remarks": "Approved Add Money Request AMR_1796181593278_52EF (UTR: 796181593276) · UTR verified by Admin — Wallet Credited",
+      "createdAt": "2026-12-02T03:19:53.283Z"
+    },
+    {
+      "entryId": "RFD815932703786",
+      "userId": "usr-sanjit-01",
+      "transactionId": "REX18111023786",
+      "entryType": "REFUND",
+      "amount": 15,
+      "balanceAfter": 3500,
+      "remarks": "Auto-refund for failed recharge REX18111023786: Recharge Failed For Rs. 15 Number 9101779375",
+      "createdAt": "2026-12-02T03:19:53.270Z"
+    },
+    {
+      "entryId": "WLD_1796181110237_023786",
+      "userId": "usr-sanjit-01",
+      "transactionId": "REX18111023786",
+      "entryType": "DEBIT",
+      "amount": 15,
+      "balanceAfter": 3485,
+      "remarks": "Recharge debit for Jio (9101779375)",
+      "createdAt": "2026-12-02T03:11:50.237Z"
+    },
+    {
+      "entryId": "LED_ADD_AMR_1796181110219_8D98",
+      "userId": "usr-sanjit-01",
+      "transactionId": "AMR_1796181110219_8D98",
+      "entryType": "CREDIT",
+      "amount": 500,
+      "balanceBefore": 3000,
+      "balanceAfter": 3500,
+      "remarks": "Approved Add Money Request AMR_1796181110219_8D98 (UTR: 796181110217) · UTR verified by Admin — Wallet Credited",
+      "createdAt": "2026-12-02T03:11:50.226Z"
+    },
+    {
+      "entryId": "LED_ADD_AMR_1796181049394_24B6",
+      "userId": "usr-sanjit-01",
+      "transactionId": "AMR_1796181049394_24B6",
+      "entryType": "CREDIT",
+      "amount": 500,
+      "balanceBefore": 2500,
+      "balanceAfter": 3000,
+      "remarks": "Approved Add Money Request AMR_1796181049394_24B6 (UTR: 796181049392) · UTR verified by Admin — Wallet Credited",
+      "createdAt": "2026-12-02T03:10:49.404Z"
+    }
+  ],
+  "debitedTransactionIds": [
+    "REX18111023786",
+    "REX18159329117"
+  ],
+  "refundedTransactionIds": [
+    "REX18111023786",
+    "REX18159329117"
+  ],
+  "cashbackCreditedTransactionIds": [],
+  "mobileAccounts": [],
+  "addMoneyRequests": [
+    {
+      "requestId": "AMR_1796181593278_52EF",
+      "userId": "usr-sanjit-01",
+      "userDisplayName": "SANJIT BADYAKAR",
+      "amount": 250,
+      "paymentMethod": "UPI / UTR Manual Transfer",
+      "utrNumber": "796181593276",
+      "status": "APPROVED",
+      "remarks": "UTR verified by Admin — Wallet Credited",
+      "verifiedBy": "www.maa365@gmail.com",
+      "createdAt": "2026-12-02T03:19:53.279Z",
+      "updatedAt": "2026-12-02T03:19:53.283Z"
+    },
+    {
+      "requestId": "AMR_1796181110219_8D98",
+      "userId": "usr-sanjit-01",
+      "userDisplayName": "SANJIT BADYAKAR",
+      "amount": 500,
+      "paymentMethod": "UPI / UTR Manual Transfer",
+      "utrNumber": "796181110217",
+      "status": "APPROVED",
+      "remarks": "UTR verified by Admin — Wallet Credited",
+      "verifiedBy": "www.maa365@gmail.com",
+      "createdAt": "2026-12-02T03:11:50.219Z",
+      "updatedAt": "2026-12-02T03:11:50.226Z"
+    },
+    {
+      "requestId": "AMR_1796181049394_24B6",
+      "userId": "usr-sanjit-01",
+      "userDisplayName": "SANJIT BADYAKAR",
+      "amount": 500,
+      "paymentMethod": "UPI / UTR Manual Transfer",
+      "utrNumber": "796181049392",
+      "status": "APPROVED",
+      "remarks": "UTR verified by Admin — Wallet Credited",
+      "verifiedBy": "www.maa365@gmail.com",
+      "createdAt": "2026-12-02T03:10:49.394Z",
+      "updatedAt": "2026-12-02T03:10:49.404Z"
+    },
+    {
+      "requestId": "AMR_1796180980907_FAA0",
+      "userId": "usr-sanjit-01",
+      "userDisplayName": "SANJIT BADYAKAR",
+      "amount": 500,
+      "paymentMethod": "UPI / UTR Manual Transfer",
+      "utrNumber": "179618098087",
+      "status": "PENDING",
+      "remarks": "Production Verification Test",
+      "verifiedBy": "",
+      "createdAt": "2026-12-02T03:09:40.907Z",
+      "updatedAt": "2026-12-02T03:09:40.907Z"
+    }
+  ],
+  "adminAuditLogs": [
+    {
+      "logId": "AUD_1796181593283_995D",
+      "adminUid": "www.maa365@gmail.com",
+      "actionType": "ADD_MONEY_APPROVED",
+      "targetUserId": "usr-sanjit-01",
+      "referenceId": "AMR_1796181593278_52EF",
+      "amount": 250,
+      "details": "APPROVED Add Money Request AMR_1796181593278_52EF for SANJIT BADYAKAR (₹250.00, UTR: 796181593276) · UTR verified by Admin — Wallet Credited",
+      "createdAt": "2026-12-02T03:19:53.283Z"
+    },
+    {
+      "logId": "AUD_1796181110226_C78E",
+      "adminUid": "www.maa365@gmail.com",
+      "actionType": "ADD_MONEY_APPROVED",
+      "targetUserId": "usr-sanjit-01",
+      "referenceId": "AMR_1796181110219_8D98",
+      "amount": 500,
+      "details": "APPROVED Add Money Request AMR_1796181110219_8D98 for SANJIT BADYAKAR (₹500.00, UTR: 796181110217) · UTR verified by Admin — Wallet Credited",
+      "createdAt": "2026-12-02T03:11:50.226Z"
+    },
+    {
+      "logId": "AUD_1796181049404_3490",
+      "adminUid": "www.maa365@gmail.com",
+      "actionType": "ADD_MONEY_APPROVED",
+      "targetUserId": "usr-sanjit-01",
+      "referenceId": "AMR_1796181049394_24B6",
+      "amount": 500,
+      "details": "APPROVED Add Money Request AMR_1796181049394_24B6 for SANJIT BADYAKAR (₹500.00, UTR: 796181049392) · UTR verified by Admin — Wallet Credited",
+      "createdAt": "2026-12-02T03:10:49.404Z"
+    }
+  ]
 }

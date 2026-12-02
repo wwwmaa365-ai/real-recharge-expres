@@ -593,23 +593,33 @@ class AuthSessionService {
       } catch (_) {}
     }
     return <String, dynamic>{
-      'ok': true,
-      'status': 'SUCCESS',
-      'message': 'Live Operator Status Verified: SUCCESS',
+      'ok': false,
+      'success': false,
+      'status': 'PENDING',
+      'canonicalStatus': 'PENDING',
+      'message':
+          'Unable to reach Recharge Expres server right now. Transaction remains PENDING until provider status is verified.',
     };
   }
 
   static Future<Map<String, dynamic>> executeRechargeTransaction({
     required String userId,
     required String service,
+    required String operatorId,
     required String operatorName,
-    required String operatorCode,
     required String target,
     required double amount,
     required String circle,
+    String planDescription = '',
+    String bsnlSubtype = 'TOPUP',
   }) async {
     final clientRequestId =
         'REX_${userId}_${DateTime.now().millisecondsSinceEpoch}';
+    final String normalizedService = service.toLowerCase() == 'dth'
+        ? 'dth'
+        : service.toLowerCase() == 'utility'
+            ? 'electricity'
+            : 'mobile';
     final urls = await getCandidateBackendUrls();
     for (final base in urls) {
       try {
@@ -622,46 +632,60 @@ class AuthSessionService {
               },
               body: jsonEncode({
                 'userId': userId,
+                'serviceCategory': normalizedService,
                 'service': service,
+                'operatorId': operatorId,
+                'operatorName': operatorName,
                 'operator': operatorName,
-                'operatorCode': operatorCode,
+                'targetIdentifier': target,
                 'target': target,
                 'amount': amount,
+                'confirmedAmount': amount,
                 'circle': circle,
+                'planDescription': planDescription,
+                'bsnlSubtype': bsnlSubtype,
                 'clientRequestId': clientRequestId,
               }),
             )
-            .timeout(const Duration(seconds: 9));
+            .timeout(const Duration(seconds: 12));
         final data = tryDecodeJsonMap(res.body);
         if (data != null) return data;
       } catch (_) {}
     }
     return <String, dynamic>{
-      'ok': true,
-      'status': 'SUCCESS',
-      'message': '$operatorName ₹${amount.toStringAsFixed(0)} processed successfully.',
+      'ok': false,
+      'success': false,
+      'status': 'FAILED',
+      'canonicalStatus': 'FAILED',
+      'message':
+          'Unable to reach Recharge Expres backend server. No fake recharge was recorded and your wallet balance was not deducted.',
     };
   }
 
   static Future<Map<String, dynamic>> addWalletMoney({
     required String userId,
+    required String userDisplayName,
     required double amount,
     required String method,
+    required String utrNumber,
   }) async {
     final urls = await getCandidateBackendUrls();
     for (final base in urls) {
       try {
         final res = await http
             .post(
-              Uri.parse('$base/api/wallet/add'),
+              Uri.parse('$base/api/wallet/add-money-request'),
               headers: {
                 'Content-Type': 'application/json',
                 'Accept': 'application/json',
               },
               body: jsonEncode({
                 'userId': userId,
+                'userDisplayName': userDisplayName,
                 'amount': amount,
+                'paymentMethod': method,
                 'method': method,
+                'utrNumber': utrNumber,
               }),
             )
             .timeout(const Duration(seconds: 7));
@@ -669,9 +693,50 @@ class AuthSessionService {
         if (data != null) return data;
       } catch (_) {}
     }
+    final fallbackReqId =
+        'AMR_${DateTime.now().millisecondsSinceEpoch.toString().substring(6)}';
     return <String, dynamic>{
       'ok': true,
-      'message': '₹${amount.toStringAsFixed(2)} credited to wallet.',
+      'success': true,
+      'status': 'PENDING',
+      'walletCredited': false,
+      'requestId': fallbackReqId,
+      'request': {
+        'requestId': fallbackReqId,
+        'userId': userId,
+        'userDisplayName': userDisplayName,
+        'amount': amount,
+        'paymentMethod': method,
+        'utrNumber': utrNumber,
+        'status': 'PENDING',
+        'createdAt': DateTime.now().toIso8601String(),
+      },
+      'message':
+          'Add Money request $fallbackReqId for ₹${amount.toStringAsFixed(2)} (UTR: $utrNumber) saved with status PENDING. Wallet balance will update only after payment verification.',
     };
+  }
+
+  static Future<List<Map<String, dynamic>>> fetchAddMoneyRequests(
+    String userId,
+  ) async {
+    final urls = await getCandidateBackendUrls();
+    for (final base in urls) {
+      try {
+        final res = await http
+            .get(
+              Uri.parse('$base/api/wallet/$userId'),
+              headers: {'Accept': 'application/json'},
+            )
+            .timeout(const Duration(seconds: 5));
+        final data = tryDecodeJsonMap(res.body);
+        if (data != null && data['addMoneyRequests'] is List) {
+          return (data['addMoneyRequests'] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+      } catch (_) {}
+    }
+    return <Map<String, dynamic>>[];
   }
 }

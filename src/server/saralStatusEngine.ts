@@ -11,6 +11,7 @@ export interface PersistentWalletLedgerEntry {
   transactionId: string;
   entryType: 'DEBIT' | 'REFUND' | 'COMMISSION' | 'CREDIT';
   amount: number;
+  balanceBefore?: number;
   balanceAfter: number;
   remarks: string;
   createdAt: string;
@@ -184,14 +185,36 @@ export function parseSaralApiResponse(
     };
   }
 
-  const rawStatus = String(raw.status || '').trim().toLowerCase();
-  const rawType = String(raw.type || '').trim().toLowerCase();
-  const apiTransactionId = String(raw.order_id || '').trim();
-  const operatorRefId = String(raw.operator_id || '').trim();
-  const parsedComm = Number(raw.commission);
-  const commission = Number.isFinite(parsedComm) && parsedComm >= 0 ? parsedComm : 0;
-  const message = String(raw.message || '').trim();
-  const remark = String(raw.remark || '').trim();
+  const nestedData =
+    raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data)
+      ? (raw.data as Record<string, unknown>)
+      : null;
+
+  const rawStatus = String(nestedData?.status ?? raw.status ?? '')
+    .trim()
+    .toLowerCase();
+  const rawType = String(raw.type ?? nestedData?.type ?? '')
+    .trim()
+    .toLowerCase();
+  const apiTransactionId = String(
+    nestedData?.order_id ?? raw.order_id ?? ''
+  ).trim();
+  const operatorRefId = String(
+    nestedData?.operator_id ?? raw.operator_id ?? ''
+  ).trim();
+  const parsedComm = Number(nestedData?.commission ?? raw.commission);
+  const commission =
+    Number.isFinite(parsedComm) && parsedComm >= 0 ? parsedComm : 0;
+  const topMessage = String(raw.message || '').trim();
+  const nestedRemark = String(nestedData?.remark ?? raw.remark ?? '').trim();
+  const isGenericGetSuccess =
+    topMessage.toLowerCase() === 'get sucessfuly' ||
+    topMessage.toLowerCase() === 'get successfully';
+  const message =
+    isGenericGetSuccess && nestedRemark
+      ? nestedRemark
+      : topMessage || nestedRemark;
+  const remark = nestedRemark || topMessage;
 
   // Explicit SUCCESS
   if (
@@ -231,7 +254,7 @@ export function parseSaralApiResponse(
       saralResponseType: 'success',
       apiTransactionId,
       operatorRefId,
-      commission: 0,
+      commission,
       message: message || 'Recharge Pending',
       remark: pendingReason,
       failureReason: pendingReason,

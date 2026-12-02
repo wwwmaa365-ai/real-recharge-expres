@@ -858,6 +858,46 @@ export default function App() {
   >([]);
   const [isRefreshingHistory, setIsRefreshingHistory] =
     useState<boolean>(false);
+  const [addMoneyRequestsList, setAddMoneyRequestsList] = useState<
+    {
+      requestId: string;
+      userId: string;
+      userDisplayName: string;
+      amount: number;
+      paymentMethod: string;
+      utrNumber: string;
+      status: 'PENDING' | 'APPROVED' | 'REJECTED';
+      remarks: string;
+      verifiedBy?: string;
+      createdAt: string;
+      updatedAt: string;
+    }[]
+  >([]);
+  const [adminAuditLogsList, setAdminAuditLogsList] = useState<
+    {
+      logId: string;
+      adminUid: string;
+      actionType: string;
+      targetUserId: string;
+      referenceId: string;
+      amount: number;
+      details: string;
+      createdAt: string;
+    }[]
+  >([]);
+  const [walletLedgerList, setWalletLedgerList] = useState<
+    {
+      entryId: string;
+      userId: string;
+      transactionId: string;
+      entryType: 'DEBIT' | 'REFUND' | 'CREDIT';
+      amount: number;
+      balanceBefore: number;
+      balanceAfter: number;
+      remarks: string;
+      createdAt: string;
+    }[]
+  >([]);
 
   const isAuthorizedAdmin =
     Boolean(
@@ -1164,9 +1204,52 @@ export default function App() {
           const sysJson = (await sysRes.json()) as {
             success: boolean;
             config: RuntimeAdminSystemConfig;
+            addMoneyRequests?: typeof addMoneyRequestsList;
+            adminAuditLogs?: typeof adminAuditLogsList;
+            walletLedger?: typeof walletLedgerList;
           };
           if (sysJson.config) {
             setAdminSystemConfig(sysJson.config);
+          }
+          if (Array.isArray(sysJson.addMoneyRequests)) {
+            setAddMoneyRequestsList(sysJson.addMoneyRequests);
+          }
+          if (Array.isArray(sysJson.adminAuditLogs)) {
+            setAdminAuditLogsList(sysJson.adminAuditLogs);
+          }
+          if (Array.isArray(sysJson.walletLedger)) {
+            setWalletLedgerList(sysJson.walletLedger);
+          }
+        }
+
+        // Also fetch user's own Add Money requests & server-authoritative wallet balance
+        const wltRes = await fetch(
+          `/api/wallet/${encodeURIComponent(uid)}`,
+          { headers: authHeaders }
+        );
+        if (wltRes.ok) {
+          const wltJson = (await wltRes.json()) as {
+            balance?: number;
+            addMoneyRequests?: typeof addMoneyRequestsList;
+            walletLedger?: typeof walletLedgerList;
+          };
+          if (typeof wltJson.balance === 'number') {
+            setProfile((prev) => ({
+              ...prev,
+              walletBalance: wltJson.balance!,
+            }));
+          }
+          if (
+            Array.isArray(wltJson.addMoneyRequests) &&
+            firebaseUser?.email?.toLowerCase() !== 'www.maa365@gmail.com'
+          ) {
+            setAddMoneyRequestsList(wltJson.addMoneyRequests);
+          }
+          if (
+            Array.isArray(wltJson.walletLedger) &&
+            firebaseUser?.email?.toLowerCase() !== 'www.maa365@gmail.com'
+          ) {
+            setWalletLedgerList(wltJson.walletLedger);
           }
         }
 
@@ -2472,12 +2555,18 @@ export default function App() {
   ) => {
     const res = await fetch('/api/system/config', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-email': firebaseUser?.email || 'www.maa365@gmail.com',
+      },
       body: JSON.stringify(payload),
     });
     if (res.ok) {
       const data = await res.json();
       if (data.config) setAdminSystemConfig(data.config);
+      if (Array.isArray(data.adminAuditLogs)) {
+        setAdminAuditLogsList(data.adminAuditLogs);
+      }
       setStatusFeedback({
         type: 'success',
         title: 'Admin Settings Saved',
@@ -2486,11 +2575,122 @@ export default function App() {
     }
   };
 
+  // Customer Submit Add Money Request (Saved as PENDING — never credits wallet balance on submission)
+  const handleSubmitCustomerAddMoneyRequest = async () => {
+    const amountNum = Number(addMoneyAmount);
+    const cleanUtr = addMoneyUtrInput.trim();
+    if (!Number.isFinite(amountNum) || amountNum < 10 || amountNum > 500000) {
+      setStatusFeedback({
+        type: 'error',
+        title: 'Invalid Add Money Amount',
+        detail: 'Enter a valid Add Money amount between ₹10 and ₹5,00,000.',
+      });
+      return;
+    }
+    if (cleanUtr.length < 6) {
+      setStatusFeedback({
+        type: 'error',
+        title: 'UTR / Reference Required',
+        detail:
+          'Enter your 12-digit UPI UTR / Bank transaction reference number (min 6 characters) so your request can be verified.',
+      });
+      return;
+    }
+
+    setIsProcessing(true);
+    try {
+      const res = await fetch('/api/wallet/add-money-request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: profile.uid,
+          userDisplayName: profile.displayName,
+          amount: amountNum,
+          utrNumber: cleanUtr,
+          paymentMethod: 'UPI_QR',
+        }),
+      });
+      const data = await res.json();
+      await fetchGatewayState(profile.uid);
+      if (!res.ok || !data.success) {
+        setStatusFeedback({
+          type: 'error',
+          title: 'Add Money Request Rejected',
+          detail: data.message || 'Could not submit Add Money request.',
+        });
+        return;
+      }
+
+      setAddMoneyUtrInput('');
+      setShowAddMoneySheet(false);
+      setStatusFeedback({
+        type: 'pending',
+        title: `Add Money Request Submitted (Status: PENDING)`,
+        detail:
+          data.message ||
+          `Request ${data.requestId} for ₹${amountNum.toFixed(2)} saved as PENDING. Wallet balance will increase only after payment verification.`,
+      });
+    } catch {
+      setStatusFeedback({
+        type: 'error',
+        title: 'Network Error',
+        detail: 'Could not reach /api/wallet/add-money-request.',
+      });
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  // Admin Review (Approve / Reject) Add Money Request
+  const handleAdminReviewAddMoneyRequest = async (
+    requestId: string,
+    decision: 'APPROVED' | 'REJECTED'
+  ) => {
+    setIsProcessing(true);
+    try {
+      const res = await fetch(
+        `/api/admin/add-money-requests/${encodeURIComponent(requestId)}/review`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-admin-email': firebaseUser?.email || 'www.maa365@gmail.com',
+          },
+          body: JSON.stringify({
+            decision,
+            remarks:
+              decision === 'APPROVED'
+                ? 'Verified UTR & Approved by Admin SANJIT BADYAKAR'
+                : 'UTR Verification Failed — Rejected by Admin',
+          }),
+        }
+      );
+      const data = await res.json();
+      await fetchGatewayState(profile.uid);
+      setStatusFeedback({
+        type: res.ok && data.success ? 'success' : 'error',
+        title:
+          res.ok && data.success
+            ? `Request ${requestId} ${decision}`
+            : 'Review Action Failed',
+        detail: data.message || `Add Money request ${decision}.`,
+      });
+      if (res.ok && data.success && data.backendVerificationEvent) {
+        triggerVerifiedWalletCreditCelebration(data.backendVerificationEvent);
+      }
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
   // Admin User Wallet Adjust
   const handleAdminUserWalletAdjust = async () => {
     const res = await fetch('/api/admin/users/wallet-adjust', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-email': firebaseUser?.email || 'www.maa365@gmail.com',
+      },
       body: JSON.stringify({
         uid: selectedAdminUserUid,
         action: adminAdjustAction,
@@ -3588,10 +3788,6 @@ export default function App() {
                   <div className="grid grid-cols-4 gap-2">
                     {TELECOM_OPERATORS.map((op) => {
                       const isSelected = selectedOperator === op.id;
-                      const displayCode =
-                        op.id === 'bsnl'
-                          ? bsnlProviderCode
-                          : op.saralProviderCode;
                       return (
                         <button
                           key={op.id}
@@ -3615,15 +3811,15 @@ export default function App() {
                           <span className="text-[11px] font-extrabold text-slate-800 dark:text-slate-200">
                             {op.brandTitle}
                           </span>
-                          <span className="text-[9px] font-mono font-black px-1.5 py-0.5 rounded bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200/70 dark:border-purple-800">
-                            Code: {displayCode}
+                          <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800">
+                            5G Prepaid
                           </span>
                         </button>
                       );
                     })}
                   </div>
 
-                  {/* BSNL Recharge Type Selector: Top Up (Code 7) vs Special Recharge (Code 6) */}
+                  {/* BSNL Recharge Type Selector: Top Up vs Special STV Recharge */}
                   {selectedOperator === 'bsnl' && (
                     <div className="grid grid-cols-2 gap-2 pt-0.5">
                       <button
@@ -3635,7 +3831,7 @@ export default function App() {
                             : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-blue-200 dark:border-slate-700'
                         }`}
                       >
-                        Bsnl - Top Up (Code: 7)
+                        BSNL - Top Up
                       </button>
                       <button
                         type="button"
@@ -3646,7 +3842,7 @@ export default function App() {
                             : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-blue-200 dark:border-slate-700'
                         }`}
                       >
-                        Bsnl - Special (Code: 6)
+                        BSNL - Special STV
                       </button>
                     </div>
                   )}
@@ -4261,8 +4457,8 @@ export default function App() {
                         >
                           {dth.shortName}
                         </span>
-                        <span className="mt-1 text-[9px] font-mono font-black px-1.5 py-0.5 rounded bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300">
-                          Code: {dth.saralProviderCode}
+                        <span className="mt-1 text-[9px] font-black px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300">
+                          DTH HD
                         </span>
                       </button>
                     );
@@ -6215,6 +6411,182 @@ export default function App() {
                   Apply Wallet Adjustment
                 </button>
               </div>
+
+              {/* Customer Add Money Request Approvals Queue (PENDING -> APPROVED / REJECTED) */}
+              <div className="lg:col-span-3 bg-white dark:bg-slate-900 rounded-3xl p-5 border border-blue-200 dark:border-slate-800 shadow-sm space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-black">
+                      Customer Add Money Request Approvals (Manual UTR Verification)
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Customer requests are saved as PENDING and never increase wallet balance until approved here or verified via payment gateway webhook.
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => fetchGatewayState(profile.uid)}
+                    className="px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-slate-800 text-blue-700 dark:text-blue-300 text-xs font-black border border-blue-200"
+                  >
+                    Refresh Queue
+                  </button>
+                </div>
+
+                {addMoneyRequestsList.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4 text-center">
+                    No customer Add Money requests found.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {addMoneyRequestsList.map((reqItem) => (
+                      <div
+                        key={reqItem.requestId}
+                        className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-black font-mono text-blue-800 dark:text-blue-300">
+                              {reqItem.requestId}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                reqItem.status === 'APPROVED'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : reqItem.status === 'REJECTED'
+                                    ? 'bg-rose-100 text-rose-800'
+                                    : 'bg-amber-100 text-amber-900'
+                              }`}
+                            >
+                              {reqItem.status}
+                            </span>
+                          </div>
+                          <p className="text-xs font-extrabold">
+                            {reqItem.userDisplayName} ({reqItem.userId}) —{' '}
+                            <span className="text-blue-700 dark:text-blue-400">
+                              ₹{Number(reqItem.amount).toFixed(2)}
+                            </span>
+                          </p>
+                          <p className="text-[11px] text-slate-500 font-mono">
+                            UTR: {reqItem.utrNumber} · Method: {reqItem.paymentMethod} ·{' '}
+                            {new Date(reqItem.createdAt).toLocaleString('en-IN')}
+                          </p>
+                          {reqItem.remarks && (
+                            <p className="text-[11px] text-slate-500">
+                              Remarks: {reqItem.remarks}
+                            </p>
+                          )}
+                        </div>
+
+                        {reqItem.status === 'PENDING' ? (
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              disabled={isProcessing}
+                              onClick={() =>
+                                handleAdminReviewAddMoneyRequest(
+                                  reqItem.requestId,
+                                  'APPROVED'
+                                )
+                              }
+                              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black"
+                            >
+                              Approve & Credit
+                            </button>
+                            <button
+                              disabled={isProcessing}
+                              onClick={() =>
+                                handleAdminReviewAddMoneyRequest(
+                                  reqItem.requestId,
+                                  'REJECTED'
+                                )
+                              }
+                              className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] font-bold text-slate-500">
+                            Verified by {reqItem.verifiedBy || 'Admin'}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Immutable Wallet Ledger & Admin Activity Audit Log */}
+              <div className="lg:col-span-2 bg-white dark:bg-slate-900 rounded-3xl p-5 border border-blue-200 dark:border-slate-800 shadow-sm space-y-3">
+                <h3 className="text-base font-black">
+                  Immutable Wallet Ledger (Credits / Debits / Refunds)
+                </h3>
+                <div className="space-y-2 max-h-72 overflow-y-auto">
+                  {walletLedgerList.slice(0, 20).map((entry) => (
+                    <div
+                      key={entry.entryId}
+                      className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-between text-xs"
+                    >
+                      <div>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-black mr-2 ${
+                            entry.entryType === 'DEBIT'
+                              ? 'bg-rose-100 text-rose-800'
+                              : 'bg-emerald-100 text-emerald-800'
+                          }`}
+                        >
+                          {entry.entryType}
+                        </span>
+                        <span className="font-mono font-bold">
+                          {entry.transactionId}
+                        </span>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          {entry.remarks}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="font-black">
+                          {entry.entryType === 'DEBIT' ? '-' : '+'}₹
+                          {Number(entry.amount).toFixed(2)}
+                        </p>
+                        <p className="text-[10px] text-slate-500">
+                          Bal: ₹{Number(entry.balanceAfter).toFixed(2)}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-blue-200 dark:border-slate-800 shadow-sm space-y-3">
+                <h3 className="text-base font-black">
+                  Admin Activity Audit Log
+                </h3>
+                {adminAuditLogsList.length === 0 ? (
+                  <p className="text-xs text-slate-500">
+                    No admin actions recorded yet.
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-72 overflow-y-auto">
+                    {adminAuditLogsList.slice(0, 15).map((log) => (
+                      <div
+                        key={log.logId}
+                        className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs space-y-0.5"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-black px-2 py-0.5 rounded bg-indigo-100 text-indigo-800">
+                            {log.actionType}
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            {new Date(log.createdAt).toLocaleTimeString('en-IN')}
+                          </span>
+                        </div>
+                        <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                          {log.details}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -7087,12 +7459,74 @@ export default function App() {
               </div>
             </div>
 
+            <div className="p-3.5 rounded-2xl bg-amber-50/90 dark:bg-slate-800 border border-amber-300 dark:border-slate-700 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-black text-amber-950 dark:text-amber-200">
+                  Option A: Submit Manual UPI / Bank UTR Request (Status: PENDING)
+                </span>
+                <span className="px-2 py-0.5 rounded bg-amber-200 text-amber-950 font-black text-[10px]">
+                  NO FAKE CREDIT
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                Pay ₹{addMoneyAmount || '0'} to <strong>{gatewayConfig.upiId}</strong> and enter your 12-digit UTR below. Your request is saved with status <strong>PENDING</strong> and wallet balance increases only after Admin or Gateway verification.
+              </p>
+              <input
+                type="text"
+                value={addMoneyUtrInput}
+                onChange={(e) => setAddMoneyUtrInput(e.target.value)}
+                placeholder="Enter 12-Digit UPI UTR / Bank Ref No."
+                className="w-full rounded-xl bg-white dark:bg-slate-900 border border-amber-400 px-3 py-2 text-xs font-bold"
+              />
+              <button
+                onClick={handleSubmitCustomerAddMoneyRequest}
+                disabled={isProcessing}
+                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white font-black text-xs shadow-sm"
+              >
+                {isProcessing
+                  ? 'Submitting Request...'
+                  : 'Submit Add Money Request (Status: PENDING)'}
+              </button>
+            </div>
+
+            {addMoneyRequestsList.length > 0 && (
+              <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-1.5 text-xs">
+                <span className="text-[10px] font-black uppercase text-slate-500 block">
+                  Your Recent Add Money Requests
+                </span>
+                {addMoneyRequestsList.slice(0, 3).map((r) => (
+                  <div
+                    key={r.requestId}
+                    className="flex items-center justify-between py-1 border-b border-slate-200/60 dark:border-slate-700 last:border-0"
+                  >
+                    <div>
+                      <span className="font-black">₹{r.amount}</span>{' '}
+                      <span className="text-[10px] font-mono text-slate-500">
+                        (UTR: {r.utrNumber})
+                      </span>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                        r.status === 'APPROVED'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : r.status === 'REJECTED'
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-amber-100 text-amber-900'
+                      }`}
+                    >
+                      {r.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <button
               onClick={() => handleCreatePaytmOrder('customer_wallet')}
               disabled={isProcessing}
-              className="w-full py-3 rounded-full bg-gradient-to-r from-blue-700 to-indigo-700 text-white font-black text-xs shadow-md"
+              className="w-full py-2.5 rounded-full bg-gradient-to-r from-blue-700 to-indigo-700 text-white font-black text-xs shadow-md"
             >
-              1. Generate Unique Paytm Order ID & Checksum
+              Option B: Generate Paytm Checksum Order (Webhook Verification)
             </button>
 
             {activePendingOrder && (
@@ -7112,39 +7546,34 @@ export default function App() {
                   <ExternalLink className="w-3.5 h-3.5" />
                   <span>Pay ₹{activePendingOrder.amountFormatted} via Paytm UPI App</span>
                 </a>
-                <input
-                  type="text"
-                  value={addMoneyUtrInput}
-                  onChange={(e) => setAddMoneyUtrInput(e.target.value)}
-                  placeholder="Optional 12-Digit Bank UTR / Ref No."
-                  className="w-full rounded-xl bg-white dark:bg-slate-900 border border-slate-300 px-3 py-2 text-xs font-bold"
-                />
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    onClick={() =>
-                      handleVerifyOrderWebhook(
-                        activePendingOrder.orderId,
-                        'TXN_SUCCESS'
-                      )
-                    }
-                    disabled={isProcessing}
-                    className="py-2 rounded-xl bg-blue-700 text-white font-black text-xs"
-                  >
-                    2. Verify TXN_SUCCESS
-                  </button>
-                  <button
-                    onClick={() =>
-                      handleVerifyOrderWebhook(
-                        activePendingOrder.orderId,
-                        'TXN_FAILURE'
-                      )
-                    }
-                    disabled={isProcessing}
-                    className="py-2 rounded-xl bg-rose-600 text-white font-black text-xs"
-                  >
-                    Test TXN_FAILURE
-                  </button>
-                </div>
+                {isAuthorizedAdmin && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      onClick={() =>
+                        handleVerifyOrderWebhook(
+                          activePendingOrder.orderId,
+                          'TXN_SUCCESS'
+                        )
+                      }
+                      disabled={isProcessing}
+                      className="py-2 rounded-xl bg-blue-700 text-white font-black text-xs"
+                    >
+                      Admin Verify Webhook
+                    </button>
+                    <button
+                      onClick={() =>
+                        handleVerifyOrderWebhook(
+                          activePendingOrder.orderId,
+                          'TXN_FAILURE'
+                        )
+                      }
+                      disabled={isProcessing}
+                      className="py-2 rounded-xl bg-rose-600 text-white font-black text-xs"
+                    >
+                      Mark Webhook Failed
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

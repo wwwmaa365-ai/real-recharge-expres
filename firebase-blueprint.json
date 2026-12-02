@@ -705,6 +705,207 @@
         }
       },
       "required": ["entryId", "userId", "transactionId", "entryType", "amount", "balanceAfter", "remarks", "createdAt"]
+    },
+    "WalletAccount": {
+      "title": "WalletAccount",
+      "description": "Server-authoritative wallet account balance and cumulative credit/debit summary",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "availableBalance": {
+          "type": "number",
+          "description": "Current verified available balance in INR"
+        },
+        "lockedAmount": {
+          "type": "number",
+          "description": "Funds held in PENDING recharges in INR"
+        },
+        "totalCredited": {
+          "type": "number",
+          "description": "Cumulative verified deposits in INR"
+        },
+        "totalDebited": {
+          "type": "number",
+          "description": "Cumulative recharge and bill debits in INR"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last server ledger update timestamp"
+        }
+      },
+      "required": ["userId", "availableBalance", "lockedAmount", "totalCredited", "totalDebited", "updatedAt"]
+    },
+    "AddMoneyRequest": {
+      "title": "AddMoneyRequest",
+      "description": "Customer Add Money payment request created with status PENDING and credited only after verified payment webhook or admin approval",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "description": "Unique Add Money request ID",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Requesting customer Firebase Auth UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userDisplayName": {
+          "type": "string",
+          "description": "Customer display name",
+          "maxLength": 100
+        },
+        "amount": {
+          "type": "number",
+          "description": "Requested deposit amount in INR"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "description": "Payment channel used",
+          "enum": ["UPI_QR", "PAYTM_PG", "BANK_IMPS", "NEFT"]
+        },
+        "utrNumber": {
+          "type": "string",
+          "description": "12-digit UPI UTR / Bank reference number",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "description": "Approval lifecycle state (never auto-credits on creation)",
+          "enum": ["PENDING", "APPROVED", "REJECTED"]
+        },
+        "remarks": {
+          "type": "string",
+          "description": "Customer note or admin verification remark",
+          "maxLength": 240
+        },
+        "verifiedBy": {
+          "type": "string",
+          "description": "Admin UID or webhook identifier that verified the request",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Request creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last status update timestamp"
+        }
+      },
+      "required": ["requestId", "userId", "userDisplayName", "amount", "paymentMethod", "utrNumber", "status", "remarks", "verifiedBy", "createdAt", "updatedAt"]
+    },
+    "PaymentTransaction": {
+      "title": "PaymentTransaction",
+      "description": "Server-verified payment gateway or UPI deposit transaction record with idempotency lock",
+      "type": "object",
+      "properties": {
+        "paymentId": {
+          "type": "string",
+          "description": "Unique payment transaction ID",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderId": {
+          "type": "string",
+          "description": "Merchant order ID or AddMoneyRequest ID",
+          "maxLength": 64
+        },
+        "userId": {
+          "type": "string",
+          "description": "Customer Firebase Auth UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "amount": {
+          "type": "number",
+          "description": "Verified payment amount in INR"
+        },
+        "utrNumber": {
+          "type": "string",
+          "description": "Unique bank UTR or gateway reference",
+          "maxLength": 64
+        },
+        "gatewayName": {
+          "type": "string",
+          "description": "Payment gateway source",
+          "maxLength": 40
+        },
+        "signatureVerified": {
+          "type": "boolean",
+          "description": "Whether HMAC/checksum or admin verification passed"
+        },
+        "status": {
+          "type": "string",
+          "description": "Payment verification status",
+          "enum": ["PENDING", "SUCCESS", "FAILED", "REFUNDED"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": ["paymentId", "orderId", "userId", "amount", "utrNumber", "gatewayName", "signatureVerified", "status", "createdAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable audit log of all sensitive admin actions (add-money approvals, wallet adjustments, refunds, config updates)",
+      "type": "object",
+      "properties": {
+        "logId": {
+          "type": "string",
+          "description": "Unique audit log ID",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "adminUid": {
+          "type": "string",
+          "description": "Admin UID or email",
+          "maxLength": 128
+        },
+        "actionType": {
+          "type": "string",
+          "description": "Category of admin action",
+          "enum": ["ADD_MONEY_APPROVED", "ADD_MONEY_REJECTED", "WALLET_ADJUSTMENT", "RECHARGE_REFUND", "SYSTEM_CONFIG_UPDATE"]
+        },
+        "targetUserId": {
+          "type": "string",
+          "description": "Affected customer UID",
+          "maxLength": 128
+        },
+        "referenceId": {
+          "type": "string",
+          "description": "Related requestId, orderId, or transactionId",
+          "maxLength": 64
+        },
+        "amount": {
+          "type": "number",
+          "description": "Financial amount involved in INR"
+        },
+        "details": {
+          "type": "string",
+          "description": "Sanitized audit description",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp"
+        }
+      },
+      "required": ["logId", "adminUid", "actionType", "targetUserId", "referenceId", "amount", "details", "createdAt"]
     }
   },
   "firestore": {
@@ -712,17 +913,45 @@
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Private user account profiles and wallet ledger balances"
     },
-    "/transactions/{transactionId}": {
-      "schema": { "$ref": "#/entities/TransactionRecord" },
-      "description": "Immutable recharge, bill payment, and wallet ledger transactions"
+    "/walletAccounts/{userId}": {
+      "schema": { "$ref": "#/entities/WalletAccount" },
+      "description": "Server-authoritative customer wallet balances"
+    },
+    "/walletLedger/{entryId}": {
+      "schema": { "$ref": "#/entities/WalletLedgerRecord" },
+      "description": "Append-only atomic wallet debit, refund, commission, and deposit ledger entries"
+    },
+    "/wallet_ledger/{entryId}": {
+      "schema": { "$ref": "#/entities/WalletLedgerRecord" },
+      "description": "Append-only atomic wallet debit, refund, and commission ledger entries"
+    },
+    "/addMoneyRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/AddMoneyRequest" },
+      "description": "Customer Add Money payment requests saved as PENDING until verified by payment webhook or admin approval"
+    },
+    "/wallet_load_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/WalletLoadRequest" },
+      "description": "Paytm Merchant wallet load requests and UTR verifications"
+    },
+    "/rechargeTransactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/RechargeTransaction" },
+      "description": "Server-verified Saral Recharge API transactions"
     },
     "/recharge_transactions/{transactionId}": {
       "schema": { "$ref": "#/entities/RechargeTransaction" },
       "description": "Permanent Saral Recharge API transactions saved before API call and updated with final status and idempotent refund state"
     },
-    "/wallet_ledger/{entryId}": {
-      "schema": { "$ref": "#/entities/WalletLedgerRecord" },
-      "description": "Append-only atomic wallet debit, refund, and commission ledger entries"
+    "/paymentTransactions/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentTransaction" },
+      "description": "Verified payment gateway and UPI deposit transactions"
+    },
+    "/adminAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable admin activity audit logs"
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/TransactionRecord" },
+      "description": "Immutable recharge, bill payment, and wallet ledger transactions"
     },
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/NotificationItem" },
@@ -747,10 +976,6 @@
     "/retailer_allocations/{allocationId}": {
       "schema": { "$ref": "#/entities/RetailerAllocationLog" },
       "description": "Idempotent retailer balance allocation and reconciliation records"
-    },
-    "/wallet_load_requests/{requestId}": {
-      "schema": { "$ref": "#/entities/WalletLoadRequest" },
-      "description": "Paytm Merchant (MID YrwUXm20507907462335 / paytmqr6c05fz@ptys) wallet load requests and UTR verifications"
     }
   }
 }

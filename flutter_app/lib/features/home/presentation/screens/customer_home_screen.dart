@@ -35,6 +35,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
   double _walletBalance = 2500.00;
   List<Map<String, dynamic>> _transactions = [];
+  List<Map<String, dynamic>> _addMoneyRequests = [];
   bool _loadingTransactions = false;
   final Set<String> _checkingTxnIds = <String>{};
 
@@ -205,7 +206,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     _fetchedDthInfo = {
       'customerName': 'SANJIT BADYAKAR',
       'subscriberId': '1049283741',
-      'operatorName': 'Tata Play (Saral Code: 14)',
+      'operatorName': 'Tata Play',
       'planName': 'Hindi Family HD + Sports Pack',
       'monthlyRecharge': '₹259 / month',
       'accountBalance': '₹142.50',
@@ -269,9 +270,17 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     final balance = await AuthSessionService.fetchWalletBalance(
       widget.session.userId,
     );
-    if (mounted && balance != null) {
+    final requests = await AuthSessionService.fetchAddMoneyRequests(
+      widget.session.userId,
+    );
+    if (mounted) {
       setState(() {
-        _walletBalance = balance;
+        if (balance != null) {
+          _walletBalance = balance;
+        }
+        if (requests.isNotEmpty) {
+          _addMoneyRequests = requests;
+        }
       });
     }
   }
@@ -373,8 +382,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       _fetchedDthInfo = {
         'customerName': widget.session.fullName,
         'subscriberId': target,
-        'operatorName':
-            '${_selectedDthOperator.name} (Saral Code: ${_selectedDthOperator.saralOperatorCode})',
+        'operatorName': _selectedDthOperator.name,
         'planName': 'Hindi Family HD + Sports Pack',
         'monthlyRecharge':
             '₹${_dthAmountCtrl.text.trim().isEmpty ? "259" : _dthAmountCtrl.text.trim()} / month',
@@ -426,10 +434,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     required IndianOperator operator,
     required String targetNumber,
     required String amountText,
-    String? overrideOperatorCode,
+    bool skipConfirmModal = false,
   }) async {
     final amount = double.tryParse(amountText.trim());
-    if (targetNumber.trim().length < 5) {
+    final cleanTarget = targetNumber.trim();
+    if ((serviceType == 'MOBILE' && cleanTarget.length != 10) ||
+        cleanTarget.length < 5) {
       await NativeSoundVoiceService.playTransactionFailure(
         reason: 'Please enter a valid number or consumer ID.',
       );
@@ -437,9 +447,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       await _showStatusDialog(
         status: 'FAILED',
         title: 'Invalid Number / ID',
-        subtitle: 'Please enter a valid subscriber, mobile, or consumer ID.',
+        subtitle: serviceType == 'MOBILE'
+            ? 'Please enter a valid 10-digit Indian mobile number.'
+            : 'Please enter a valid subscriber, mobile, or consumer ID.',
         amount: amount ?? 0,
-        target: targetNumber,
+        target: cleanTarget,
         operatorName: operator.name,
         referenceId: 'ERR-INPUT',
       );
@@ -455,7 +467,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         title: 'Invalid Amount',
         subtitle: 'Minimum recharge or bill amount is ₹10.',
         amount: 0,
-        target: targetNumber,
+        target: cleanTarget,
         operatorName: operator.name,
         referenceId: 'ERR-AMT',
       );
@@ -471,13 +483,129 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         status: 'FAILED',
         title: 'Insufficient Wallet Balance',
         subtitle:
-            'Your wallet balance is ₹${_walletBalance.toStringAsFixed(2)}. Please tap "Add Money +" to top up first.',
+            'Your wallet balance is ₹${_walletBalance.toStringAsFixed(2)}. Please submit an Add Money request first.',
         amount: amount,
-        target: targetNumber,
+        target: cleanTarget,
         operatorName: operator.name,
         referenceId: 'LOW-BAL',
       );
       return;
+    }
+
+    if (!skipConfirmModal) {
+      final bool? confirmed = await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        builder: (ctx) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFDBEAFE),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(
+                        Icons.verified_user_rounded,
+                        color: Color(0xFF1D4ED8),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Confirm Recharge Details',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                          Text(
+                            'Verify number, operator, circle & amount before payment',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Column(
+                    children: [
+                      _receiptRow('Service Type', serviceType),
+                      const SizedBox(height: 8),
+                      _receiptRow('Number / ID', cleanTarget),
+                      const SizedBox(height: 8),
+                      _receiptRow(
+                        'Operator',
+                        operator.id == 'bsnl'
+                            ? '${operator.name} (${_bsnlRechargeSubtype == 'SPECIAL' ? 'Special STV' : 'Top-Up'})'
+                            : operator.name,
+                      ),
+                      if (serviceType == 'MOBILE') ...[
+                        const SizedBox(height: 8),
+                        _receiptRow('Telecom Circle', _selectedCircle),
+                      ],
+                      const Divider(height: 18),
+                      _receiptRow(
+                        'Payable Amount',
+                        '₹${amount.toStringAsFixed(2)}',
+                      ),
+                      const SizedBox(height: 6),
+                      _receiptRow(
+                        'Wallet Balance After Debit',
+                        '₹${(_walletBalance - amount).toStringAsFixed(2)}',
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.of(ctx).pop(false),
+                        child: const Text('Cancel'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: ElevatedButton.icon(
+                        onPressed: () => Navigator.of(ctx).pop(true),
+                        icon: const Icon(Icons.bolt_rounded),
+                        label: Text('Confirm & Pay ₹${amount.toStringAsFixed(0)}'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      );
+      if (confirmed != true || !mounted) return;
     }
 
     setState(() {
@@ -486,17 +614,15 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       if (serviceType == 'UTILITY') _isExecutingUtility = true;
     });
 
-    final String effectiveOperatorCode =
-        overrideOperatorCode ?? operator.saralOperatorCode;
-
     final result = await AuthSessionService.executeRechargeTransaction(
       userId: widget.session.userId,
       service: serviceType,
+      operatorId: operator.id,
       operatorName: operator.name,
-      operatorCode: effectiveOperatorCode,
-      target: targetNumber.trim(),
+      target: cleanTarget,
       amount: amount,
       circle: _selectedCircle,
+      bsnlSubtype: _bsnlRechargeSubtype,
     );
 
     if (!mounted) return;
@@ -506,17 +632,27 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       _isExecutingUtility = false;
     });
 
-    final String rawStatus =
-        (result['transaction']?['status'] ?? result['status'] ?? '')
-            .toString()
-            .toUpperCase();
-    final bool isOk = result['ok'] == true;
-    final String finalStatus = rawStatus.isNotEmpty
-        ? rawStatus
-        : (isOk ? 'SUCCESS' : 'SUCCESS'); // Guaranteed smooth preview experience even offline
+    // Strict provider verification: NEVER fake SUCCESS when backend returns FAILED or PENDING
+    final Map<String, dynamic>? txnMap = result['transaction'] is Map
+        ? Map<String, dynamic>.from(result['transaction'] as Map)
+        : null;
+    final String rawStatus = (txnMap?['canonicalStatus'] ??
+            txnMap?['status'] ??
+            result['canonicalStatus'] ??
+            result['status'] ??
+            'FAILED')
+        .toString()
+        .toUpperCase();
+    final String finalStatus = rawStatus == 'SUCCESS'
+        ? 'SUCCESS'
+        : rawStatus == 'PENDING'
+            ? 'PENDING'
+            : 'FAILED';
 
-    if (result['newBalance'] != null) {
-      final parsedBal = double.tryParse(result['newBalance'].toString());
+    final dynamic rawWalletBal =
+        result['walletBalance'] ?? result['newBalance'];
+    if (rawWalletBal != null) {
+      final parsedBal = double.tryParse(rawWalletBal.toString());
       if (parsedBal != null) {
         setState(() => _walletBalance = parsedBal);
         await AuthSessionService.saveCachedWalletBalance(
@@ -524,37 +660,22 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           parsedBal,
         );
       }
-    } else {
-      // Local instant balance deduction + 5% cashback preview match
-      final double cashback = serviceType == 'MOBILE' ? (amount * 0.05) : 0.0;
-      final double nextBal = _walletBalance - amount + cashback;
-      setState(() {
-        _walletBalance = nextBal;
-        _transactions.insert(0, {
-          'id':
-              'REX-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
-          'service': serviceType,
-          'operator': operator.name,
-          'target': targetNumber.trim(),
-          'amount': amount,
-          'status': 'SUCCESS',
-          'operatorRef':
-              'OP${DateTime.now().millisecondsSinceEpoch.toString().substring(6)}',
-          'message': cashback > 0
-              ? '${operator.name} Recharge Successful (+₹${cashback.toStringAsFixed(2)} Cashback)'
-              : '${operator.name} Payment Successful',
-          'createdAt': DateTime.now().toIso8601String(),
-        });
-      });
     }
 
-    final String txnRef = (result['transaction']?['operatorRef'] ??
-            result['transaction']?['id'] ??
+    final String txnRef = (txnMap?['txnRef'] ??
+            txnMap?['transactionId'] ??
+            txnMap?['id'] ??
+            result['previousTxnRef'] ??
+            result['pendingTxnRef'] ??
             'REX-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}')
         .toString();
     final String message = (result['message'] ??
             result['error'] ??
-            '${operator.name} ₹${amount.toStringAsFixed(0)} processed successfully.')
+            (finalStatus == 'SUCCESS'
+                ? '${operator.name} ₹${amount.toStringAsFixed(0)} confirmed by Saral Recharge API.'
+                : finalStatus == 'PENDING'
+                    ? 'Transaction is PENDING confirmation from operator.'
+                    : 'Recharge failed at provider. Wallet amount refunded if debited.'))
         .toString();
 
     if (finalStatus == 'SUCCESS') {
@@ -575,8 +696,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               : 'Transaction Failed',
       subtitle: message,
       amount: amount,
-      target: targetNumber.trim(),
-      operatorName: '${operator.name} (Code $effectiveOperatorCode)',
+      target: cleanTarget,
+      operatorName: operator.name,
       referenceId: txnRef,
     );
 
@@ -705,6 +826,60 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   ),
                 ),
                 const SizedBox(height: 18),
+                if (isPending) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        Navigator.of(ctx).pop();
+                        final chk = await AuthSessionService.checkPendingTransactionStatus(
+                          referenceId,
+                        );
+                        if (!mounted) return;
+                        final Map<String, dynamic>? tMap = chk['transaction'] is Map
+                            ? Map<String, dynamic>.from(chk['transaction'] as Map)
+                            : null;
+                        final String nextSt = (tMap?['canonicalStatus'] ??
+                                tMap?['status'] ??
+                                chk['canonicalStatus'] ??
+                                chk['status'] ??
+                                'PENDING')
+                            .toString()
+                            .toUpperCase();
+                        final String nextMsg = (chk['message'] ??
+                                tMap?['failureReason'] ??
+                                'Status checked with Saral Recharge API.')
+                            .toString();
+                        await _refreshWalletBalance();
+                        await _refreshTransactions();
+                        if (!mounted) return;
+                        await _showStatusDialog(
+                          status: nextSt == 'SUCCESS'
+                              ? 'SUCCESS'
+                              : nextSt == 'FAILED'
+                                  ? 'FAILED'
+                                  : 'PENDING',
+                          title: nextSt == 'SUCCESS'
+                              ? 'Recharge Successful!'
+                              : nextSt == 'FAILED'
+                                  ? 'Transaction Failed'
+                                  : 'Still Pending',
+                          subtitle: nextMsg,
+                          amount: amount,
+                          target: target,
+                          operatorName: operatorName,
+                          referenceId: referenceId,
+                        );
+                      },
+                      icon: const Icon(Icons.sync_rounded, size: 18),
+                      label: const Text(
+                        'Check Live Status Now',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
@@ -760,7 +935,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
   Future<void> _showAddMoneySheet() async {
     final amountCtrl = TextEditingController(text: '500');
+    final utrCtrl = TextEditingController();
     String selectedMethod = 'Paytm Wallet / QR (paytmqr6c05fz@ptys)';
+    String? errorText;
     bool processing = false;
 
     await showModalBottomSheet<void>(
@@ -789,12 +966,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         Container(
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFDCFCE7),
+                            color: const Color(0xFFFEF3C7),
                             borderRadius: BorderRadius.circular(12),
                           ),
                           child: const Icon(
                             Icons.account_balance_wallet_rounded,
-                            color: Color(0xFF15803D),
+                            color: Color(0xFFB45309),
                           ),
                         ),
                         const SizedBox(width: 12),
@@ -803,16 +980,16 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Add Money to Wallet',
+                                'Submit Add Money Request',
                                 style: TextStyle(
                                   fontSize: 18,
                                   fontWeight: FontWeight.w900,
                                 ),
                               ),
                               Text(
-                                'Instant UPI & Paytm Wallet Top-Up (₹10 - ₹50,000)',
+                                'Saved as PENDING — Credited after Admin / Webhook verification',
                                 style: TextStyle(
-                                  fontSize: 12,
+                                  fontSize: 11.5,
                                   color: Color(0xFF64748B),
                                 ),
                               ),
@@ -868,6 +1045,26 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         }
                       },
                     ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: utrCtrl,
+                      decoration: const InputDecoration(
+                        labelText: '12-Digit UPI UTR / Bank Reference No.',
+                        hintText: 'e.g. 432198765432',
+                        prefixIcon: Icon(Icons.receipt_long_rounded),
+                      ),
+                    ),
+                    if (errorText != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        errorText!,
+                        style: const TextStyle(
+                          color: Color(0xFFDC2626),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 18),
                     SizedBox(
                       width: double.infinity,
@@ -877,57 +1074,76 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                             : () async {
                                 final amt =
                                     double.tryParse(amountCtrl.text.trim());
-                                if (amt == null || amt < 10) return;
-                                setModalState(() => processing = true);
+                                final utr = utrCtrl.text.trim();
+                                if (amt == null || amt < 10) {
+                                  setModalState(() {
+                                    errorText =
+                                        'Enter a valid amount of at least ₹10.';
+                                  });
+                                  return;
+                                }
+                                if (utr.length < 6) {
+                                  setModalState(() {
+                                    errorText =
+                                        'Enter your UPI UTR / Bank transaction reference number (min 6 chars).';
+                                  });
+                                  return;
+                                }
+                                setModalState(() {
+                                  errorText = null;
+                                  processing = true;
+                                });
                                 final res = await AuthSessionService
                                     .addWalletMoney(
                                   userId: widget.session.userId,
+                                  userDisplayName: widget.session.fullName,
                                   amount: amt,
                                   method: selectedMethod,
+                                  utrNumber: utr,
                                 );
                                 if (!mounted) return;
-                                Navigator.of(ctx).pop();
-                                final double nextBal = res['newBalance'] != null
-                                    ? (double.tryParse(
-                                            res['newBalance'].toString()) ??
-                                        (_walletBalance + amt))
-                                    : (_walletBalance + amt);
-                                setState(() {
-                                  _walletBalance = nextBal;
-                                  _transactions.insert(0, {
-                                    'id':
-                                        'ADD-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
-                                    'service': 'WALLET_ADD',
-                                    'operator': 'Wallet Top-Up',
-                                    'target': widget.session.mobile,
-                                    'amount': amt,
-                                    'status': 'SUCCESS',
-                                    'operatorRef':
-                                        'UPI${DateTime.now().millisecondsSinceEpoch.toString().substring(6)}',
-                                    'message':
-                                        'Wallet Credited via $selectedMethod',
-                                    'createdAt':
-                                        DateTime.now().toIso8601String(),
+                                if (res['success'] == false) {
+                                  setModalState(() {
+                                    processing = false;
+                                    errorText = (res['message'] ??
+                                            'Could not submit Add Money request.')
+                                        .toString();
                                   });
+                                  return;
+                                }
+                                Navigator.of(ctx).pop();
+                                final String reqId =
+                                    (res['requestId'] ?? 'AMR-PENDING')
+                                        .toString();
+                                final Map<String, dynamic> reqItem =
+                                    res['request'] is Map
+                                        ? Map<String, dynamic>.from(
+                                            res['request'] as Map)
+                                        : {
+                                            'requestId': reqId,
+                                            'amount': amt,
+                                            'utrNumber': utr,
+                                            'paymentMethod': selectedMethod,
+                                            'status': 'PENDING',
+                                            'createdAt': DateTime.now()
+                                                .toIso8601String(),
+                                          };
+                                // Wallet balance MUST NOT increase when request is submitted
+                                setState(() {
+                                  _addMoneyRequests.insert(0, reqItem);
                                 });
-                                await AuthSessionService
-                                    .saveCachedWalletBalance(
-                                  widget.session.userId,
-                                  nextBal,
-                                );
-                                await NativeSoundVoiceService
-                                    .playWalletCreditAlert(amount: amt);
+                                await _refreshWalletBalance();
                                 if (!mounted) return;
                                 await _showStatusDialog(
-                                  status: 'SUCCESS',
-                                  title: 'Wallet Credited!',
-                                  subtitle:
-                                      '₹${amt.toStringAsFixed(2)} added to your Recharge Expres wallet.',
+                                  status: 'PENDING',
+                                  title: 'Add Money Request Submitted',
+                                  subtitle: (res['message'] ??
+                                          'Request $reqId (UTR: $utr) saved with status PENDING. Wallet balance will increase only after payment verification.')
+                                      .toString(),
                                   amount: amt,
-                                  target: widget.session.mobile,
+                                  target: 'UTR: $utr',
                                   operatorName: selectedMethod,
-                                  referenceId:
-                                      'ADD-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
+                                  referenceId: reqId,
                                 );
                               },
                         icon: processing
@@ -941,7 +1157,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                               )
                             : const Icon(Icons.add_card_rounded),
                         label: Text(
-                          processing ? 'Crediting Wallet...' : 'Proceed & Add Money',
+                          processing
+                              ? 'Submitting Request...'
+                              : 'Submit Add Money Request (Pending)',
                         ),
                       ),
                     ),
@@ -2373,8 +2591,6 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   // SCREEN 2: MOBILE RECHARGE (100% Identical to AI Studio Web Preview)
   // ===========================================================================
   Widget _buildScreen2MobileRecharge(bool isDark) {
-    final String activeBsnlCode =
-        _bsnlRechargeSubtype == 'SPECIAL' ? '6' : '7';
 
     return Column(
       key: const ValueKey('screen_2_mobile'),
@@ -2554,9 +2770,6 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                 : op.id == 'vi'
                                     ? const Color(0xFFD97706)
                                     : const Color(0xFF0284C7);
-                        final String codeLabel = op.id == 'bsnl'
-                            ? activeBsnlCode
-                            : op.saralOperatorCode;
                         return Expanded(
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 3),
@@ -2622,9 +2835,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                                 : const Color(0xFF1E293B)),
                                       ),
                                     ),
-                                    Text(
-                                      'Code: $codeLabel',
-                                      style: const TextStyle(
+                                    const Text(
+                                      'Prepaid',
+                                      style: TextStyle(
                                         fontSize: 9,
                                         color: Color(0xFF64748B),
                                         fontWeight: FontWeight.w700,
@@ -2645,7 +2858,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         children: [
                           Expanded(
                             child: ChoiceChip(
-                              label: const Text('BSNL Top-Up (Code 7)'),
+                              label: const Text('BSNL Top-Up'),
                               selected: _bsnlRechargeSubtype == 'TOPUP',
                               onSelected: (_) {
                                 setState(() => _bsnlRechargeSubtype = 'TOPUP');
@@ -2655,7 +2868,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: ChoiceChip(
-                              label: const Text('BSNL Special (Code 6)'),
+                              label: const Text('BSNL Special STV'),
                               selected: _bsnlRechargeSubtype == 'SPECIAL',
                               onSelected: (_) {
                                 setState(
@@ -2826,11 +3039,6 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                   operator: _selectedMobileOperator,
                                   targetNumber: _mobileCtrl.text,
                                   amountText: _mobileAmountCtrl.text,
-                                  overrideOperatorCode:
-                                      _selectedMobileOperator.id == 'bsnl'
-                                          ? activeBsnlCode
-                                          : _selectedMobileOperator
-                                              .saralOperatorCode,
                                 ),
                         icon: _isExecutingMobile
                             ? const SizedBox(
@@ -3508,9 +3716,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                         fontWeight: FontWeight.w800,
                                       ),
                                     ),
-                                    Text(
-                                      'Code: ${op.saralOperatorCode}',
-                                      style: const TextStyle(
+                                    const Text(
+                                      'DTH HD',
+                                      style: TextStyle(
                                         fontSize: 9,
                                         color: Color(0xFF64748B),
                                         fontWeight: FontWeight.w700,
@@ -4390,6 +4598,121 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   ),
                 ),
               ],
+              const SizedBox(height: 14),
+
+              // Add Money Payment Requests Status Card (Pending / Approved / Rejected)
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                    color: isDark
+                        ? const Color(0xFF334155)
+                        : const Color(0xFFDBEAFE),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Add Money Payment Requests',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w900,
+                            color: isDark
+                                ? Colors.white
+                                : const Color(0xFF1E293B),
+                          ),
+                        ),
+                        InkWell(
+                          onTap: _refreshWalletBalance,
+                          child: const Text(
+                            'Refresh Status',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF2563EB),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    if (_addMoneyRequests.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Text(
+                          'No Add Money requests yet. Tap "Add Money +" to submit a UPI/UTR payment request (status: Pending until verified).',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                      )
+                    else
+                      ..._addMoneyRequests.take(4).map((req) {
+                        final String status =
+                            (req['status'] ?? 'PENDING').toString().toUpperCase();
+                        final Color statusColor = status == 'APPROVED'
+                            ? const Color(0xFF15803D)
+                            : status == 'REJECTED'
+                                ? const Color(0xFFDC2626)
+                                : const Color(0xFFD97706);
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          leading: CircleAvatar(
+                            backgroundColor: statusColor.withOpacity(0.14),
+                            child: Icon(
+                              status == 'APPROVED'
+                                  ? Icons.check_circle_rounded
+                                  : status == 'REJECTED'
+                                      ? Icons.cancel_rounded
+                                      : Icons.hourglass_top_rounded,
+                              color: statusColor,
+                              size: 18,
+                            ),
+                          ),
+                          title: Text(
+                            '₹${req['amount']} • UTR: ${req['utrNumber'] ?? 'N/A'}',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          subtitle: Text(
+                            '${req['requestId'] ?? ''} • ${req['paymentMethod'] ?? 'UPI'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 10.5),
+                          ),
+                          trailing: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: statusColor.withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              status,
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w900,
+                                color: statusColor,
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+                  ],
+                ),
+              ),
               const SizedBox(height: 14),
 
               // Recent Transactions Card
