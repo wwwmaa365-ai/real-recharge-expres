@@ -41,7 +41,7 @@ class NoInternetConnectionBanner extends StatelessWidget {
             borderRadius: BorderRadius.circular(16),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFF991B1B).withOpacity(0.28),
+                color: const Color(0xFF991B1B).withValues(alpha: 0.28),
                 blurRadius: 12,
                 offset: const Offset(0, 4),
               ),
@@ -56,7 +56,7 @@ class NoInternetConnectionBanner extends StatelessWidget {
                   Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.15),
+                      color: Colors.white.withValues(alpha: 0.15),
                       shape: BoxShape.circle,
                     ),
                     child: const Icon(
@@ -82,7 +82,7 @@ class NoInternetConnectionBanner extends StatelessWidget {
                         Text(
                           'Check Wi-Fi or Mobile Data (${service.transportDisplayLabel}). Cached wallet & history remain available.',
                           style: TextStyle(
-                            color: Colors.white.withOpacity(0.88),
+                            color: Colors.white.withValues(alpha: 0.88),
                             fontSize: 11.5,
                             height: 1.3,
                           ),
@@ -154,7 +154,7 @@ class NoInternetConnectionBanner extends StatelessWidget {
                     },
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.white,
-                      side: BorderSide(color: Colors.white.withOpacity(0.35)),
+                      side: BorderSide(color: Colors.white.withValues(alpha: 0.35)),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
                         vertical: 9,
@@ -238,7 +238,7 @@ class NoInternetConnectionSheet extends StatelessWidget {
                   width: 44,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: Colors.grey.withOpacity(0.35),
+                    color: Colors.grey.withValues(alpha: 0.35),
                     borderRadius: BorderRadius.circular(99),
                   ),
                 ),
@@ -260,7 +260,7 @@ class NoInternetConnectionSheet extends StatelessWidget {
                         color: (service.hasInternet
                                 ? const Color(0xFF10B981)
                                 : const Color(0xFFEF4444))
-                            .withOpacity(0.3),
+                            .withValues(alpha: 0.3),
                         blurRadius: 18,
                         offset: const Offset(0, 8),
                       ),

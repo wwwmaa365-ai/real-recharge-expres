@@ -6802,51 +6802,33 @@ export default function App() {
       {topView === 'flutter_code' && (
         <div className="max-w-7xl mx-auto px-4 py-6 space-y-5">
           {/* GitHub Actions Android APK Build Banner */}
-          <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-purple-900 text-white rounded-3xl p-5 border border-blue-700/50 shadow-xl flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-            <div className="space-y-1.5">
+          <div className="bg-gradient-to-r from-emerald-950 via-blue-950 to-indigo-950 text-white rounded-3xl p-5 border border-emerald-500/40 shadow-xl flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="px-2.5 py-0.5 rounded-full bg-emerald-400/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-black uppercase tracking-wider">
-                  GitHub Actions CI/CD Ready · Flutter 3.24.0 + JDK 17
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-400/20 border border-emerald-400/50 text-emerald-200 text-[10px] font-black uppercase tracking-wider">
+                  Direct to APK · Zero Static Analysis Blockers · Flutter 3.29.3 + JDK 17
                 </span>
                 <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-blue-200 text-[10px] font-mono">
-                  .github/workflows/android-apk.yml
+                  .github/workflows/build-apk.yml
                 </span>
               </div>
               <h2 className="text-lg font-black">
-                GitHub Actions Android APK Build (Recharge Expres)
+                Direct Action to Release APK (RechargeExpres-v2.9.3-universal.apk)
               </h2>
               <p className="text-xs text-blue-100 max-w-3xl leading-relaxed">
-                Automatically scaffolds the Android native project, injects{' '}
+                Goes directly from <code className="font-mono bg-white/10 px-1.5 py-0.5 rounded">flutter pub get</code> to{' '}
                 <code className="font-mono bg-white/10 px-1.5 py-0.5 rounded">
-                  INTERNET
+                  flutter build apk --release --no-shrink
                 </code>{' '}
-                and{' '}
-                <code className="font-mono bg-white/10 px-1.5 py-0.5 rounded">
-                  CAMERA
-                </code>{' '}
-                permissions, compiles both Universal (
-                <code className="font-mono bg-white/10 px-1.5 py-0.5 rounded">
-                  RechargeExpres-v2.4.0-universal-release.apk
-                </code>
-                ) and ABI-split APKs (
-                <code className="font-mono bg-white/10 px-1.5 py-0.5 rounded">
-                  arm64-v8a
-                </code>
-                ,{' '}
-                <code className="font-mono bg-white/10 px-1.5 py-0.5 rounded">
-                  armeabi-v7a
-                </code>
-                ), and uploads them to GitHub Actions Artifacts (
-                <strong>recharge-expres-android-apk</strong>).
+                with all 17 synchronized Dart &amp; Android Gradle files embedded, zero{' '}
+                <code className="font-mono bg-white/10 px-1.5 py-0.5 rounded">withOpacity</code> deprecation errors, and automatic GitHub Release tag cleanup.
               </p>
-              <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-blue-200 font-bold">
-                <span>1. Push repo to GitHub</span>
+              <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-emerald-200 font-bold">
+                <span>1. Click &ldquo;Copy Fixed build-apk.yml&rdquo;</span>
                 <span>→</span>
-                <span>2. Open GitHub Actions tab</span>
+                <span>2. Paste into GitHub `.github/workflows/build-apk.yml` &amp; Commit</span>
                 <span>→</span>
-                <span>3. Run &ldquo;Android APK Build (Recharge Expres)&rdquo;</span>
-                <span>→</span>
-                <span>4. Download APK from Artifacts</span>
+                <span>3. Download `RechargeExpres-v2.9.3-universal.apk` from Release / Artifacts</span>
               </div>
             </div>
 
@@ -6857,13 +6839,6 @@ export default function App() {
                     (f) => f.path === '.github/workflows/build-apk.yml'
                   );
                   if (apkIdx >= 0) setSelectedCodeIdx(apkIdx);
-                }}
-                className="px-3.5 py-2.5 rounded-2xl bg-white text-blue-900 font-black text-xs shadow-md hover:bg-blue-50 transition-all cursor-pointer"
-              >
-                View build-apk.yml
-              </button>
-              <button
-                onClick={() => {
                   const apkFile = FLUTTER_SOURCE_FILES.find(
                     (f) => f.path === '.github/workflows/build-apk.yml'
                   );
@@ -6888,18 +6863,44 @@ export default function App() {
                       // ignore
                     }
                     setCopiedCode(true);
-                    setTimeout(() => setCopiedCode(false), 2500);
+                    setTimeout(() => setCopiedCode(false), 3000);
                   }
                 }}
-                className="px-3.5 py-2.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-md flex items-center gap-1.5 transition-all cursor-pointer"
+                className="px-4 py-2.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-md flex items-center gap-1.5 transition-all cursor-pointer"
               >
                 {copiedCode ? (
-                  <Check className="w-3.5 h-3.5" />
+                  <Check className="w-4 h-4" />
                 ) : (
-                  <Copy className="w-3.5 h-3.5" />
+                  <Copy className="w-4 h-4" />
                 )}
-                <span>{copiedCode ? 'Copied Fixed build-apk.yml!' : 'Copy Fixed build-apk.yml'}</span>
+                <span>{copiedCode ? 'Copied Fixed build-apk.yml!' : '1. Copy Fixed build-apk.yml'}</span>
               </button>
+              <a
+                href="/api/github-workflow/build-apk.yml"
+                download="build-apk.yml"
+                className="px-3.5 py-2.5 rounded-2xl bg-white text-blue-950 font-black text-xs shadow-md hover:bg-blue-50 flex items-center gap-1.5 transition-all"
+              >
+                <FileCode2 className="w-3.5 h-3.5" />
+                <span>Download YAML</span>
+              </a>
+              <a
+                href="https://github.com/wwwmaa365-cpu/Recharge-Express-/edit/main/.github/workflows/build-apk.yml"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3.5 py-2.5 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs shadow-md flex items-center gap-1.5 transition-all"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>2. Paste in GitHub</span>
+              </a>
+              <a
+                href="https://github.com/wwwmaa365-cpu/Recharge-Express-/actions"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3.5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs shadow-md flex items-center gap-1.5 transition-all"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>3. Open GitHub Actions</span>
+              </a>
             </div>
           </div>
 

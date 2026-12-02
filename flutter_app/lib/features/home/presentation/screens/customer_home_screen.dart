@@ -752,7 +752,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     width: 72,
                     height: 72,
                     decoration: BoxDecoration(
-                      color: badgeColor.withOpacity(0.14),
+                      color: badgeColor.withValues(alpha: 0.14),
                       shape: BoxShape.circle,
                     ),
                     child: Icon(badgeIcon, color: badgeColor, size: 46),
@@ -765,7 +765,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: badgeColor.withOpacity(0.12),
+                    color: badgeColor.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
@@ -1511,7 +1511,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                           : null,
                       color: active
                           ? null
-                          : const Color(0xFF1E3A8A).withOpacity(0.75),
+                          : const Color(0xFF1E3A8A).withValues(alpha: 0.75),
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
@@ -1559,7 +1559,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         ),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF1E3A8A).withOpacity(0.08),
+            color: const Color(0xFF1E3A8A).withValues(alpha: 0.08),
             blurRadius: 16,
             offset: const Offset(0, -4),
           ),
@@ -1743,7 +1743,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       borderRadius: BorderRadius.circular(14),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFF2563EB).withOpacity(0.35),
+                          color: const Color(0xFF2563EB).withValues(alpha: 0.35),
                           blurRadius: 10,
                           offset: const Offset(0, 4),
                         ),
@@ -1809,12 +1809,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       ),
                       decoration: BoxDecoration(
                         color: isDark
-                            ? const Color(0xFF1E3A8A).withOpacity(0.5)
+                            ? const Color(0xFF1E3A8A).withValues(alpha: 0.5)
                             : const Color(0xFFDBEAFE),
                         borderRadius: BorderRadius.circular(999),
                         border: Border.all(
                           color: isDark
-                              ? const Color(0xFF3B82F6).withOpacity(0.4)
+                              ? const Color(0xFF3B82F6).withValues(alpha: 0.4)
                               : const Color(0xFFBFDBFE),
                         ),
                       ),
@@ -1955,7 +1955,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               borderRadius: BorderRadius.circular(24),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFF1E3A8A).withOpacity(0.28),
+                  color: const Color(0xFF1E3A8A).withValues(alpha: 0.28),
                   blurRadius: 18,
                   offset: const Offset(0, 8),
                 ),
@@ -1973,10 +1973,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                           vertical: 3.5,
                         ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFFACC15).withOpacity(0.2),
+                          color: const Color(0xFFFACC15).withValues(alpha: 0.2),
                           borderRadius: BorderRadius.circular(999),
                           border: Border.all(
-                            color: const Color(0xFFFDE047).withOpacity(0.45),
+                            color: const Color(0xFFFDE047).withValues(alpha: 0.45),
                           ),
                         ),
                         child: const Row(
@@ -2037,7 +2037,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                             boxShadow: [
                               BoxShadow(
                                 color:
-                                    const Color(0xFFF59E0B).withOpacity(0.35),
+                                    const Color(0xFFF59E0B).withValues(alpha: 0.35),
                                 blurRadius: 8,
                                 offset: const Offset(0, 3),
                               ),
@@ -2072,10 +2072,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   width: 82,
                   height: 86,
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.14),
+                    color: Colors.white.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(18),
                     border: Border.all(
-                      color: Colors.white.withOpacity(0.24),
+                      color: Colors.white.withValues(alpha: 0.24),
                     ),
                   ),
                   child: const Column(
@@ -2119,11 +2119,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               ),
               borderRadius: BorderRadius.circular(22),
               border: Border.all(
-                color: const Color(0xFF60A5FA).withOpacity(0.35),
+                color: const Color(0xFF60A5FA).withValues(alpha: 0.35),
               ),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFF1D4ED8).withOpacity(0.22),
+                  color: const Color(0xFF1D4ED8).withValues(alpha: 0.22),
                   blurRadius: 14,
                   offset: const Offset(0, 6),
                 ),
@@ -2135,9 +2135,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   width: 44,
                   height: 44,
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.16),
+                    color: Colors.white.withValues(alpha: 0.16),
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.white.withOpacity(0.25)),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
                   ),
                   child: const Icon(
                     Icons.account_balance_wallet_rounded,
@@ -2188,7 +2188,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                           ),
                           borderRadius: BorderRadius.circular(999),
                           border: Border.all(
-                            color: const Color(0xFFD8B4FE).withOpacity(0.45),
+                            color: const Color(0xFFD8B4FE).withValues(alpha: 0.45),
                           ),
                         ),
                         child: const Text(
@@ -2211,10 +2211,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                           vertical: 4.5,
                         ),
                         decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.15),
+                          color: Colors.white.withValues(alpha: 0.15),
                           borderRadius: BorderRadius.circular(999),
                           border: Border.all(
-                            color: Colors.white.withOpacity(0.25),
+                            color: Colors.white.withValues(alpha: 0.25),
                           ),
                         ),
                         child: const Text(
@@ -2263,7 +2263,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     ),
                     boxShadow: [
                       BoxShadow(
-                        color: const Color(0xFF1E3A8A).withOpacity(0.05),
+                        color: const Color(0xFF1E3A8A).withValues(alpha: 0.05),
                         blurRadius: 10,
                         offset: const Offset(0, 3),
                       ),
@@ -2284,7 +2284,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                           borderRadius: BorderRadius.circular(15),
                           boxShadow: [
                             BoxShadow(
-                              color: gradientColors.first.withOpacity(0.32),
+                              color: gradientColors.first.withValues(alpha: 0.32),
                               blurRadius: 8,
                               offset: const Offset(0, 4),
                             ),
@@ -2365,7 +2365,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               borderRadius: BorderRadius.circular(22),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFF312E81).withOpacity(0.24),
+                  color: const Color(0xFF312E81).withValues(alpha: 0.24),
                   blurRadius: 12,
                   offset: const Offset(0, 5),
                 ),
@@ -2541,7 +2541,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               height: 36,
               decoration: BoxDecoration(
                 color: isDark
-                    ? const Color(0xFF1E3A8A).withOpacity(0.5)
+                    ? const Color(0xFF1E3A8A).withValues(alpha: 0.5)
                     : const Color(0xFFDBEAFE),
                 borderRadius: BorderRadius.circular(11),
               ),
@@ -2606,7 +2606,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               width: 36,
               height: 36,
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.15),
+                color: Colors.white.withValues(alpha: 0.15),
                 shape: BoxShape.circle,
               ),
               child: const Icon(
@@ -2665,7 +2665,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       width: 48,
                       height: 48,
                       decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.16),
+                        color: Colors.white.withValues(alpha: 0.16),
                         borderRadius: BorderRadius.circular(14),
                       ),
                       child: const Icon(
@@ -3342,7 +3342,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       decoration: BoxDecoration(
                         color: active
                             ? Colors.white
-                            : const Color(0xFF1D4ED8).withOpacity(0.6),
+                            : const Color(0xFF1D4ED8).withValues(alpha: 0.6),
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
@@ -3412,10 +3412,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         vertical: 8,
                       ),
                       decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.15),
+                        color: Colors.white.withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
-                          color: Colors.white.withOpacity(0.25),
+                          color: Colors.white.withValues(alpha: 0.25),
                         ),
                       ),
                       child: const Column(
@@ -3473,7 +3473,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                             ),
                             decoration: BoxDecoration(
                               color: isDark
-                                  ? const Color(0xFF1E3A8A).withOpacity(0.5)
+                                  ? const Color(0xFF1E3A8A).withValues(alpha: 0.5)
                                   : const Color(0xFFEFF6FF),
                               borderRadius: BorderRadius.circular(14),
                               border: Border.all(
@@ -4072,7 +4072,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         vertical: 8,
                       ),
                       decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.15),
+                        color: Colors.white.withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(14),
                       ),
                       child: const Row(
@@ -4372,7 +4372,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   borderRadius: BorderRadius.circular(24),
                   boxShadow: [
                     BoxShadow(
-                      color: const Color(0xFF1D4ED8).withOpacity(0.28),
+                      color: const Color(0xFF1D4ED8).withValues(alpha: 0.28),
                       blurRadius: 16,
                       offset: const Offset(0, 6),
                     ),
@@ -4440,10 +4440,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         vertical: 9,
                       ),
                       decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.12),
+                        color: Colors.white.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
-                          color: Colors.white.withOpacity(0.22),
+                          color: Colors.white.withValues(alpha: 0.22),
                         ),
                       ),
                       child: Row(
@@ -4482,7 +4482,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                 vertical: 6,
                               ),
                               decoration: BoxDecoration(
-                                color: Colors.white.withOpacity(0.2),
+                                color: Colors.white.withValues(alpha: 0.2),
                                 borderRadius: BorderRadius.circular(10),
                               ),
                               child: Row(
@@ -4667,7 +4667,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                           contentPadding: EdgeInsets.zero,
                           dense: true,
                           leading: CircleAvatar(
-                            backgroundColor: statusColor.withOpacity(0.14),
+                            backgroundColor: statusColor.withValues(alpha: 0.14),
                             child: Icon(
                               status == 'APPROVED'
                                   ? Icons.check_circle_rounded
@@ -4697,7 +4697,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                               vertical: 3,
                             ),
                             decoration: BoxDecoration(
-                              color: statusColor.withOpacity(0.12),
+                              color: statusColor.withValues(alpha: 0.12),
                               borderRadius: BorderRadius.circular(999),
                             ),
                             child: Text(
@@ -4827,7 +4827,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       width: 44,
                       height: 44,
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFACC15).withOpacity(0.2),
+                        color: const Color(0xFFFACC15).withValues(alpha: 0.2),
                         borderRadius: BorderRadius.circular(14),
                       ),
                       child: const Icon(
@@ -4907,9 +4907,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             width: 40,
             height: 40,
             decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.16),
+              color: Colors.white.withValues(alpha: 0.16),
               borderRadius: BorderRadius.circular(13),
-              border: Border.all(color: Colors.white.withOpacity(0.24)),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.24)),
             ),
             child: Icon(icon, color: Colors.white, size: 19),
           ),
@@ -5033,7 +5033,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                           Row(
                             children: [
                               CircleAvatar(
-                                backgroundColor: statusColor.withOpacity(0.14),
+                                backgroundColor: statusColor.withValues(alpha: 0.14),
                                 child: Icon(
                                   status == 'SUCCESS'
                                       ? Icons.check_circle_rounded
@@ -5187,7 +5187,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                             vertical: 4,
                           ),
                           decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.2),
+                            color: Colors.white.withValues(alpha: 0.2),
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
@@ -5307,7 +5307,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                           height: 54,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.2),
+                            color: Colors.white.withValues(alpha: 0.2),
                             borderRadius: BorderRadius.circular(16),
                           ),
                           child: const Text(
@@ -5331,7 +5331,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                 ),
                                 decoration: BoxDecoration(
                                   color:
-                                      const Color(0xFF4ADE80).withOpacity(0.2),
+                                      const Color(0xFF4ADE80).withValues(alpha: 0.2),
                                   borderRadius: BorderRadius.circular(999),
                                 ),
                                 child: const Text(
@@ -5374,7 +5374,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                             style: OutlinedButton.styleFrom(
                               foregroundColor: Colors.white,
                               side: BorderSide(
-                                color: Colors.white.withOpacity(0.35),
+                                color: Colors.white.withValues(alpha: 0.35),
                               ),
                             ),
                             child: Text(
@@ -5553,7 +5553,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   width: 34,
                   height: 34,
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.16),
+                    color: Colors.white.withValues(alpha: 0.16),
                     shape: BoxShape.circle,
                   ),
                   child: const Icon(

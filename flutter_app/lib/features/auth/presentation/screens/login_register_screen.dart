@@ -141,16 +141,16 @@ class _LoginRegisterScreenState extends State<LoginRegisterScreen> {
                                   decoration: BoxDecoration(
                                     color: online
                                         ? const Color(0xFF059669)
-                                            .withOpacity(0.12)
+                                            .withValues(alpha: 0.12)
                                         : const Color(0xFFDC2626)
-                                            .withOpacity(0.12),
+                                            .withValues(alpha: 0.12),
                                     borderRadius: BorderRadius.circular(12),
                                     border: Border.all(
                                       color: online
                                           ? const Color(0xFF10B981)
-                                              .withOpacity(0.4)
+                                              .withValues(alpha: 0.4)
                                           : const Color(0xFFEF4444)
-                                              .withOpacity(0.4),
+                                              .withValues(alpha: 0.4),
                                     ),
                                   ),
                                   child: Row(
@@ -221,7 +221,7 @@ class _LoginRegisterScreenState extends State<LoginRegisterScreen> {
                               width: 56,
                               height: 56,
                               decoration: BoxDecoration(
-                                color: Colors.white.withOpacity(0.16),
+                                color: Colors.white.withValues(alpha: 0.16),
                                 borderRadius: BorderRadius.circular(16),
                               ),
                               child: const Icon(
@@ -482,7 +482,7 @@ class _LoginRegisterScreenState extends State<LoginRegisterScreen> {
         decoration: BoxDecoration(
           color: selected
               ? const Color(0xFF1D4ED8)
-              : const Color(0xFF1D4ED8).withOpacity(0.08),
+              : const Color(0xFF1D4ED8).withValues(alpha: 0.08),
           borderRadius: BorderRadius.circular(14),
         ),
         child: Text(
