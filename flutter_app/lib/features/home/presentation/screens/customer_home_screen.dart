@@ -833,7 +833,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       onPressed: () async {
                         Navigator.of(ctx).pop();
                         final chk = await AuthSessionService.checkPendingTransactionStatus(
-                          referenceId,
+                          transactionId: referenceId,
+                          userId: widget.session.userId,
                         );
                         if (!mounted) return;
                         final Map<String, dynamic>? tMap = chk['transaction'] is Map
