@@ -2844,20 +2844,30 @@ jobs:
           retention-days: 30
 
       - name: Publish Verified GitHub Release with Direct APK Download Links
-        if: always() && github.event_name != 'pull_request'
+        if: success() && github.event_name != 'pull_request'
         continue-on-error: true
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v2.9.3-build-\${{ github.run_number }}"
-          gh release create "$TAG" \\
-            dist_release/RechargeExpres-v2.9.3-universal.apk \\
-            dist_release/RechargeExpres-v2.9.3-arm64-v8a.apk \\
-            dist_release/RechargeExpres-v2.9.3-armeabi-v7a.apk \\
-            dist_release/RechargeExpres-v2.9.3-playstore.aab \\
-            dist_release/SHA256SUMS.txt \\
-            --title "Recharge Expres v2.9.3 (100% Preview UI Match Build #\${{ github.run_number }})" \\
-            --notes "Signed Release APKs (Universal, ARM64, ARMv7) and Play Store AAB for com.recharge.expresdev featuring the exact 6-Screen AI Studio Preview UI (1. Home, 2. Mobile, 3. Roffer Plans, 4. DTH, 5. Bill Payment, 6. My Wallet)."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \\
+              dist_release/RechargeExpres-v2.9.3-universal.apk \\
+              dist_release/RechargeExpres-v2.9.3-arm64-v8a.apk \\
+              dist_release/RechargeExpres-v2.9.3-armeabi-v7a.apk \\
+              dist_release/RechargeExpres-v2.9.3-playstore.aab \\
+              dist_release/SHA256SUMS.txt \\
+              --clobber
+          else
+            gh release create "$TAG" \\
+              dist_release/RechargeExpres-v2.9.3-universal.apk \\
+              dist_release/RechargeExpres-v2.9.3-arm64-v8a.apk \\
+              dist_release/RechargeExpres-v2.9.3-armeabi-v7a.apk \\
+              dist_release/RechargeExpres-v2.9.3-playstore.aab \\
+              dist_release/SHA256SUMS.txt \\
+              --title "Recharge Expres v2.9.3 (100% Preview UI Match Build #\${{ github.run_number }})" \\
+              --notes "Signed Release APKs (Universal, ARM64, ARMv7) and Play Store AAB for com.recharge.expresdev featuring the exact 6-Screen AI Studio Preview UI (1. Home, 2. Mobile, 3. Roffer Plans, 4. DTH, 5. Bill Payment, 6. My Wallet)."
+          fi
 
       - name: Clean Up Signing Files
         if: always()
