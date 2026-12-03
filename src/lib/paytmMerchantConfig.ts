@@ -122,7 +122,7 @@ export function buildPaytmUpiIntentUri(
   const cleanAmt = Math.max(10, Number(amount) || 100).toFixed(2);
   const pa = encodeURIComponent(upiId);
   const pn = encodeURIComponent(merchantName);
-  const tn = encodeURIComponent(`Recharge Expres ${orderId}`);
+  const tn = encodeURIComponent(`Zeropoisa ${orderId}`);
   const tr = encodeURIComponent(orderId);
   return `upi://pay?pa=${pa}&pn=${pn}&am=${cleanAmt}&cu=INR&tn=${tn}&tr=${tr}`;
 }

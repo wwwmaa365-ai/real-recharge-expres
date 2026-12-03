@@ -392,8 +392,8 @@ export const CelebrationAndVoiceOverlay: React.FC<CelebrationOverlayProps> = ({
   const handleShareReceipt = async () => {
     if (!rechargeCelebration) return;
     setIsGeneratingReceipt(true);
-    const shareTitle = `Recharge Expres Receipt - ${rechargeCelebration.txnRef}`;
-    const shareText = `Recharge Expres Payment Successful!\nAmount: ₹${rechargeCelebration.amount.toFixed(2)}\nOperator: ${rechargeCelebration.operatorName}\nNumber/ID: ${rechargeCelebration.targetIdentifier}\nTransaction ID: ${rechargeCelebration.txnRef}\nDate: ${rechargeCelebration.timestamp}`;
+    const shareTitle = `Zeropoisa Receipt - ${rechargeCelebration.txnRef}`;
+    const shareText = `Zeropoisa Payment Successful!\nAmount: ₹${rechargeCelebration.amount.toFixed(2)}\nOperator: ${rechargeCelebration.operatorName}\nNumber/ID: ${rechargeCelebration.targetIdentifier}\nTransaction ID: ${rechargeCelebration.txnRef}\nDate: ${rechargeCelebration.timestamp}`;
 
     try {
       const receiptData: ReceiptTransactionData = {
@@ -539,7 +539,10 @@ export const CelebrationAndVoiceOverlay: React.FC<CelebrationOverlayProps> = ({
                   };
                   onUpdatePrefs(next);
                   if (next.rechargeSuccessSound) {
-                    playRechargeSuccessSound(next);
+                    playRechargeSuccessSound(next, {
+                      amount: rechargeCelebration.amount,
+                      operatorName: rechargeCelebration.operatorName,
+                    });
                   }
                 }}
                 className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-amber-300 text-xs"
@@ -562,11 +565,11 @@ export const CelebrationAndVoiceOverlay: React.FC<CelebrationOverlayProps> = ({
           </div>
 
           {/* Animated Glowing Green Tick Mark & Golden Halo */}
-          <div className="relative w-24 h-24 mx-auto flex items-center justify-center">
+          <div className="relative w-20 h-20 mx-auto flex items-center justify-center">
             <div className="absolute inset-0 rounded-full bg-emerald-400/30 animate-ping" />
             <div className="absolute -inset-2 rounded-full bg-gradient-to-r from-amber-400/40 via-emerald-400/40 to-purple-500/40 blur-md animate-pulse" />
-            <div className="relative w-20 h-20 rounded-full bg-gradient-to-br from-emerald-400 via-emerald-500 to-teal-600 border-4 border-amber-300 shadow-[0_0_35px_rgba(16,185,129,0.85)] flex items-center justify-center">
-              <CheckCircle2 className="w-12 h-12 text-white stroke-[2.5]" />
+            <div className="relative w-16 h-16 rounded-full bg-gradient-to-br from-emerald-400 via-emerald-500 to-teal-600 border-4 border-amber-300 shadow-[0_0_35px_rgba(16,185,129,0.85)] flex items-center justify-center">
+              <CheckCircle2 className="w-10 h-10 text-white stroke-[2.5]" />
             </div>
           </div>
 
@@ -574,16 +577,208 @@ export const CelebrationAndVoiceOverlay: React.FC<CelebrationOverlayProps> = ({
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1 text-amber-300 text-xs font-black uppercase tracking-widest">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Recharge Expres Celebration</span>
+              <span>Zeropoisa Superfast Expres</span>
               <Sparkles className="w-3.5 h-3.5" />
             </div>
             <h2 className="text-2xl sm:text-3xl font-black tracking-wider bg-gradient-to-r from-amber-200 via-emerald-300 to-amber-300 bg-clip-text text-transparent">
-              SUCCESSFUL
+              RECHARGE SUCCESSFUL
             </h2>
             <p className="text-xs text-blue-200 font-bold">
               {rechargeCelebration.serviceCategory.toUpperCase()} PAYMENT
               CONFIRMED
             </p>
+          </div>
+
+          {/* =============================================================== */}
+          {/* RECHARGE EXPRES HIGH-SPEED RUNNING TRAIN ANIMATION STAGE        */}
+          {/* =============================================================== */}
+          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-b from-slate-950 via-indigo-950 to-slate-900 border border-amber-400/50 shadow-inner pt-2.5 pb-4 px-3">
+            <style>{`
+              @keyframes rexTrainRun {
+                0% { transform: translateX(-115%); }
+                100% { transform: translateX(125%); }
+              }
+              @keyframes rexTrackMove {
+                0% { background-position: 0 0; }
+                100% { background-position: -48px 0; }
+              }
+              @keyframes rexWheelSpin {
+                0% { transform: rotate(0deg); }
+                100% { transform: rotate(360deg); }
+              }
+            `}</style>
+
+            {/* Top Track Status Bar + Horn Replay Button */}
+            <div className="flex items-center justify-between text-[10px] font-black mb-2 relative z-10">
+              <span className="inline-flex items-center gap-1.5 text-emerald-300">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
+                <span>SIGNAL GREEN · SUPERFAST EXPRES</span>
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  playRechargeSuccessSound(
+                    { ...prefs, rechargeSuccessSound: true },
+                    {
+                      amount: rechargeCelebration.amount,
+                      operatorName: rechargeCelebration.operatorName,
+                    }
+                  )
+                }
+                className="px-2.5 py-0.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[10px] flex items-center gap-1 shadow-xs cursor-pointer"
+              >
+                <Volume2 className="w-3 h-3" />
+                <span>Blow Train Horn</span>
+              </button>
+            </div>
+
+            {/* Overhead Electric Wire */}
+            <div className="w-full h-[1px] bg-gradient-to-r from-transparent via-amber-300/50 to-transparent mb-2" />
+
+            {/* Moving High-Speed Express Train SVG */}
+            <div className="relative h-14 w-full overflow-hidden">
+              {/* Speed lines in background */}
+              <div className="absolute inset-y-2 inset-x-0 flex flex-col justify-between pointer-events-none opacity-35">
+                <div className="h-[1.5px] w-24 bg-gradient-to-r from-transparent to-amber-300 animate-pulse ml-4" />
+                <div className="h-[1.5px] w-32 bg-gradient-to-r from-transparent to-emerald-400 animate-pulse ml-24" />
+                <div className="h-[1.5px] w-20 bg-gradient-to-r from-transparent to-blue-400 animate-pulse ml-12" />
+              </div>
+
+              <div
+                style={{
+                  animation: 'rexTrainRun 3.1s linear infinite',
+                }}
+                className="absolute top-0.5 left-0 flex items-end"
+              >
+                <svg
+                  width="270"
+                  height="52"
+                  viewBox="0 0 270 52"
+                  fill="none"
+                  xmlns="http://www.w3.org/2000/svg"
+                  className="drop-shadow-[0_0_12px_rgba(251,191,36,0.45)]"
+                >
+                  {/* Rear Coach */}
+                  <rect
+                    x="4"
+                    y="10"
+                    width="96"
+                    height="28"
+                    rx="6"
+                    fill="url(#coachGrad)"
+                    stroke="#FBBF24"
+                    strokeWidth="1.5"
+                  />
+                  {/* Rear Coach Stripe */}
+                  <rect x="6" y="25" width="92" height="4" fill="#FBBF24" />
+                  {/* Rear Coach Windows */}
+                  <rect x="14" y="15" width="14" height="7" rx="2" fill="#E0F2FE" />
+                  <rect x="33" y="15" width="14" height="7" rx="2" fill="#E0F2FE" />
+                  <rect x="52" y="15" width="14" height="7" rx="2" fill="#E0F2FE" />
+                  <rect x="71" y="15" width="14" height="7" rx="2" fill="#E0F2FE" />
+                  <text
+                    x="52"
+                    y="35"
+                    fill="#A7F3D0"
+                    fontSize="6.5"
+                    fontWeight="900"
+                    textAnchor="middle"
+                  >
+                    INSTANT SUCCESS
+                  </text>
+
+                  {/* Coupler */}
+                  <rect x="100" y="24" width="7" height="6" fill="#94A3B8" />
+
+                  {/* Front Aerodynamic Bullet Locomotive */}
+                  <path
+                    d="M107 14C107 10.6863 109.686 8 113 8H206C219 8 233 17 244 27C247.5 30 246 38 240 38H107V14Z"
+                    fill="url(#locoGrad)"
+                    stroke="#FDE047"
+                    strokeWidth="1.7"
+                  />
+                  {/* Pantograph on Roof */}
+                  <path
+                    d="M128 8L135 2L143 8M131 2H140"
+                    stroke="#FDE047"
+                    strokeWidth="1.4"
+                    strokeLinecap="round"
+                  />
+                  {/* Golden & Emerald Express Ribbon */}
+                  <path
+                    d="M108 25H238L243 29H108V25Z"
+                    fill="#FBBF24"
+                  />
+                  {/* Cockpit Windshield */}
+                  <path
+                    d="M214 12H224L236 22H214V12Z"
+                    fill="#38BDF8"
+                    stroke="#BAE6FD"
+                    strokeWidth="1"
+                  />
+                  {/* Locomotive Windows & Branding */}
+                  <rect x="116" y="13" width="13" height="7" rx="2" fill="#FEF08A" />
+                  <rect x="133" y="13" width="13" height="7" rx="2" fill="#FEF08A" />
+                  <rect x="150" y="13" width="13" height="7" rx="2" fill="#FEF08A" />
+                  <text
+                    x="170"
+                    y="35"
+                    fill="#FFFFFF"
+                    fontSize="7.5"
+                    fontWeight="900"
+                    letterSpacing="0.6"
+                    textAnchor="middle"
+                  >
+                    ZEROPOISA EXPRES
+                  </text>
+
+                  {/* High-Beam Headlight Cone */}
+                  <polygon
+                    points="244,29 270,20 270,38"
+                    fill="url(#beamGrad)"
+                  />
+
+                  {/* Wheels Rear Coach */}
+                  <circle cx="24" cy="41" r="5" fill="#1E293B" stroke="#FBBF24" strokeWidth="1.8" />
+                  <circle cx="42" cy="41" r="5" fill="#1E293B" stroke="#FBBF24" strokeWidth="1.8" />
+                  <circle cx="76" cy="41" r="5" fill="#1E293B" stroke="#FBBF24" strokeWidth="1.8" />
+
+                  {/* Wheels Locomotive */}
+                  <circle cx="128" cy="41" r="5" fill="#1E293B" stroke="#34D399" strokeWidth="1.8" />
+                  <circle cx="152" cy="41" r="5" fill="#1E293B" stroke="#34D399" strokeWidth="1.8" />
+                  <circle cx="192" cy="41" r="5" fill="#1E293B" stroke="#34D399" strokeWidth="1.8" />
+                  <circle cx="218" cy="41" r="5" fill="#1E293B" stroke="#34D399" strokeWidth="1.8" />
+
+                  <defs>
+                    <linearGradient id="coachGrad" x1="4" y1="10" x2="100" y2="38" gradientUnits="userSpaceOnUse">
+                      <stop stopColor="#1E3A8A" />
+                      <stop offset="1" stopColor="#065F46" />
+                    </linearGradient>
+                    <linearGradient id="locoGrad" x1="107" y1="8" x2="245" y2="38" gradientUnits="userSpaceOnUse">
+                      <stop stopColor="#059669" />
+                      <stop offset="0.55" stopColor="#1D4ED8" />
+                      <stop offset="1" stopColor="#047857" />
+                    </linearGradient>
+                    <linearGradient id="beamGrad" x1="244" y1="29" x2="270" y2="29" gradientUnits="userSpaceOnUse">
+                      <stop stopColor="#FEF08A" stopOpacity="0.95" />
+                      <stop offset="1" stopColor="#FEF08A" stopOpacity="0" />
+                    </linearGradient>
+                  </defs>
+                </svg>
+              </div>
+            </div>
+
+            {/* Steel Railway Track + Moving Sleepers */}
+            <div className="w-full h-1 bg-gradient-to-r from-slate-400 via-amber-200 to-slate-400 rounded-full" />
+            <div
+              style={{
+                backgroundImage:
+                  'repeating-linear-gradient(90deg, rgba(251,191,36,0.75) 0px, rgba(251,191,36,0.75) 10px, transparent 10px, transparent 24px)',
+                backgroundSize: '48px 100%',
+                animation: 'rexTrackMove 0.45s linear infinite',
+              }}
+              className="w-full h-1.5 mt-0.5 opacity-80"
+            />
           </div>
 
           {/* Counting Recharge Amount Display */}
@@ -689,7 +884,7 @@ export const CelebrationAndVoiceOverlay: React.FC<CelebrationOverlayProps> = ({
             onClick={onDismissRecharge}
             className="w-full py-3 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 text-slate-950 font-black text-xs shadow-lg"
           >
-            Done · Continue to Recharge Expres
+            Done · Continue to Zeropoisa
           </button>
         </div>
       )}
@@ -1002,7 +1197,7 @@ export const CelebrationAndVoiceOverlay: React.FC<CelebrationOverlayProps> = ({
           {/* Required Text: MONEY RECEIVED SUCCESSFULLY */}
           <div className="space-y-1">
             <span className="text-[11px] font-black uppercase tracking-widest text-amber-300 block">
-              Recharge Expres Instant Wallet Ledger
+              Zeropoisa Instant Wallet Ledger
             </span>
             <h2 className="text-xl sm:text-2xl font-black tracking-wide bg-gradient-to-r from-amber-200 via-yellow-300 to-emerald-300 bg-clip-text text-transparent">
               MONEY RECEIVED SUCCESSFULLY

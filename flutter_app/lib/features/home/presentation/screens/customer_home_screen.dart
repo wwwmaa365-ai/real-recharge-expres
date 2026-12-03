@@ -788,6 +788,178 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   ),
                 ),
                 const SizedBox(height: 6),
+                if (isSuccess) ...[
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [
+                          Color(0xFF0F172A),
+                          Color(0xFF1E1B4B),
+                          Color(0xFF064E3B),
+                        ],
+                      ),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: const Color(0xFFF59E0B),
+                        width: 1.4,
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xFF34D399),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                const Text(
+                                  'SIGNAL GREEN · ZEROPOISA EXPRES',
+                                  style: TextStyle(
+                                    color: Color(0xFF6EE7B7),
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            InkWell(
+                              onTap: () {
+                                NativeSoundVoiceService.playTransactionSuccess(
+                                  amount: amount,
+                                );
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFBBF24),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: const Row(
+                                  children: [
+                                    Icon(
+                                      Icons.volume_up_rounded,
+                                      size: 12,
+                                      color: Color(0xFF0F172A),
+                                    ),
+                                    SizedBox(width: 4),
+                                    Text(
+                                      'Train Horn',
+                                      style: TextStyle(
+                                        color: Color(0xFF0F172A),
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: SizedBox(
+                            height: 44,
+                            width: double.infinity,
+                            child: TweenAnimationBuilder<double>(
+                              tween: Tween<double>(begin: -1.1, end: 1.15),
+                              duration: const Duration(milliseconds: 2800),
+                              curve: Curves.linear,
+                              builder: (context, progress, child) {
+                                return FractionalTranslation(
+                                  translation: Offset(progress * 0.45, 0),
+                                  child: child,
+                                );
+                              },
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      gradient: const LinearGradient(
+                                        colors: [
+                                          Color(0xFF1D4ED8),
+                                          Color(0xFF059669),
+                                        ],
+                                      ),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: const Color(0xFFFDE047),
+                                        width: 1.4,
+                                      ),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.train_rounded,
+                                          color: Color(0xFFFDE047),
+                                          size: 20,
+                                        ),
+                                        SizedBox(width: 6),
+                                        Text(
+                                          'ZEROPOISA EXPRES · SUPERFAST',
+                                          style: TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w900,
+                                            letterSpacing: 0.5,
+                                          ),
+                                        ),
+                                        SizedBox(width: 6),
+                                        Icon(
+                                          Icons.bolt_rounded,
+                                          color: Color(0xFFFDE047),
+                                          size: 16,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        Container(
+                          height: 3,
+                          width: double.infinity,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [
+                                Color(0xFF94A3B8),
+                                Color(0xFFFDE047),
+                                Color(0xFF94A3B8),
+                              ],
+                            ),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 if (amount > 0)
                   Text(
                     '₹${amount.toStringAsFixed(2)}',
@@ -1278,7 +1450,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                             '₹${amt.toStringAsFixed(2)} transferred to $recipient.',
                         amount: amt,
                         target: recipient,
-                        operatorName: 'Recharge Expres Wallet P2P',
+                        operatorName: 'Zeropoisa Wallet P2P',
                         referenceId:
                             'P2P-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
                       );
@@ -1389,7 +1561,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                             '₹${amt.toStringAsFixed(2)} transferred to $dest via IMPS/UPI.',
                         amount: amt,
                         target: dest,
-                        operatorName: 'Recharge Expres Payout',
+                        operatorName: 'Zeropoisa Payout',
                         referenceId:
                             'WDR-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
                       );
@@ -1725,7 +1897,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         key: const ValueKey('screen_1_home'),
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
         children: [
-          // 1. Brand Header (`Recharge Expres` + `My Wallet` pill + Bell + Theme Toggle)
+          // 1. Brand Header (`Zeropoisa` + `My Wallet` pill + Bell + Theme Toggle)
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -1736,11 +1908,15 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     height: 40,
                     decoration: BoxDecoration(
                       gradient: const LinearGradient(
-                        colors: [Color(0xFF2563EB), Color(0xFF4F46E5)],
+                        colors: [Color(0xFF059669), Color(0xFF1D4ED8)],
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       ),
                       borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: const Color(0xFFFDE047),
+                        width: 1.5,
+                      ),
                       boxShadow: [
                         BoxShadow(
                           color: const Color(0xFF2563EB).withValues(alpha: 0.35),
@@ -1749,10 +1925,30 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         ),
                       ],
                     ),
-                    child: const Icon(
-                      Icons.bolt_rounded,
-                      color: Color(0xFFFDE047),
-                      size: 24,
+                    child: const Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          '₹0',
+                          style: TextStyle(
+                            color: Color(0xFFFDE047),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w900,
+                            height: 1.0,
+                          ),
+                        ),
+                        SizedBox(height: 1),
+                        Text(
+                          'ZP',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 7.5,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1.0,
+                            height: 1.0,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -1768,7 +1964,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                           ),
                           children: [
                             TextSpan(
-                              text: 'Recharge ',
+                              text: 'Zero',
                               style: TextStyle(
                                 color: isDark
                                     ? Colors.white
@@ -1776,8 +1972,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                               ),
                             ),
                             const TextSpan(
-                              text: 'Expres',
-                              style: TextStyle(color: Color(0xFFE11D48)),
+                              text: 'poisa',
+                              style: TextStyle(color: Color(0xFF059669)),
                             ),
                           ],
                         ),

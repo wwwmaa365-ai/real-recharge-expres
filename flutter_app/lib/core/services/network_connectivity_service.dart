@@ -192,7 +192,7 @@ class NetworkConnectivityService extends ChangeNotifier {
     };
   }
 
-  /// Verifies real internet connectivity and Recharge Expres backend availability.
+  /// Verifies real internet connectivity and Zeropoisa backend availability.
   ///
   /// Never marks the device offline merely because the AI Studio preview URL returns
   /// a 302/404 HTML page; receiving ANY HTTP status code proves the phone's internet works.
@@ -224,7 +224,7 @@ class NetworkConnectivityService extends ChangeNotifier {
       final bool nativeHasInternetCap =
           nativeStatus['hasInternetCapability'] == true;
 
-      // Stage 2: Probe Recharge Expres Backend health endpoint
+      // Stage 2: Probe Zeropoisa Backend health endpoint
       bool backendRespondedHttp = false;
       bool backendJsonOk = false;
       NetworkIssueType detectedIssue = NetworkIssueType.none;
@@ -248,7 +248,7 @@ class NetworkConnectivityService extends ChangeNotifier {
               (data['ok'] == true || data['success'] == true)) {
             backendJsonOk = true;
             detectedIssue = NetworkIssueType.none;
-            detail = 'Connected to Recharge Expres Static-IP Gateway';
+            detail = 'Connected to Zeropoisa Static-IP Gateway';
             break;
           }
 

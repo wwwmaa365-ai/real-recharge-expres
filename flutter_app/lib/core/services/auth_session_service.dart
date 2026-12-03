@@ -68,7 +68,7 @@ class AuthResult {
 }
 
 class AuthSessionService {
-  /// Always routes through the Recharge Expres Backend Server (never directly to Saral API).
+  /// Always routes through the Zeropoisa Backend Server (never directly to Saral API).
   /// Override at build time with --dart-define=BACKEND_BASE_URL=https://your-static-ip-backend
   static const String backendBaseUrl = String.fromEnvironment(
     'BACKEND_BASE_URL',
@@ -316,7 +316,7 @@ class AuthSessionService {
       );
     }
 
-    // Check pre-seeded Recharge Expres accounts (claims entered PIN on first sign-in, matching server.ts)
+    // Check pre-seeded Zeropoisa accounts (claims entered PIN on first sign-in, matching server.ts)
     final preseeded = _preseededAccounts[cleanMobile];
     if (preseeded != null) {
       final record = <String, dynamic>{
@@ -342,7 +342,7 @@ class AuthSessionService {
     // Also allow instant first-time sign-in for any valid 10-digit mobile number if not yet registered
     final autoRecord = <String, dynamic>{
       'userId': 'usr_$cleanMobile',
-      'fullName': 'Recharge Expres User ($cleanMobile)',
+      'fullName': 'Zeropoisa User ($cleanMobile)',
       'mobile': cleanMobile,
       'email': '$cleanMobile@rechargeexpres.in',
       'role': 'customer',
@@ -514,7 +514,7 @@ class AuthSessionService {
     await saveSession(session);
     return AuthResult(
       success: true,
-      message: 'Welcome to Recharge Expres, ${session.fullName}!',
+      message: 'Welcome to Zeropoisa, ${session.fullName}!',
       session: session,
       walletBalance: 2500.0,
     );
@@ -598,7 +598,7 @@ class AuthSessionService {
       'status': 'PENDING',
       'canonicalStatus': 'PENDING',
       'message':
-          'Unable to reach Recharge Expres server right now. Transaction remains PENDING until provider status is verified.',
+          'Unable to reach Zeropoisa server right now. Transaction remains PENDING until provider status is verified.',
     };
   }
 
@@ -658,7 +658,7 @@ class AuthSessionService {
       'status': 'FAILED',
       'canonicalStatus': 'FAILED',
       'message':
-          'Unable to reach Recharge Expres backend server. No fake recharge was recorded and your wallet balance was not deducted.',
+          'Unable to reach Zeropoisa backend server. No fake recharge was recorded and your wallet balance was not deducted.',
     };
   }
 

@@ -53,7 +53,7 @@ class NativeSoundVoiceService {
   static Future<void> playTransactionSuccess({double? amount}) async {
     await playRechargeSuccess(
       amount: amount ?? 0,
-      operatorName: 'Recharge Expres',
+      operatorName: 'Zeropoisa',
     );
   }
 
@@ -87,7 +87,7 @@ class NativeSoundVoiceService {
             : amount.toStringAsFixed(2);
         await _channel.invokeMethod('speakVoice', {
           'message':
-              'Recharge of rupees $cleanAmt for $operatorName is successful.',
+              'Zeropoisa Expres! Recharge of rupees $cleanAmt for $operatorName is successful.',
         });
       }
     } catch (_) {}
@@ -128,7 +128,7 @@ class NativeSoundVoiceService {
                 : creditedAmount.toStringAsFixed(2);
         await _channel.invokeMethod('speakVoice', {
           'message':
-              'Rupees $cleanCredit received in your Recharge Expres wallet.',
+              'Rupees $cleanCredit received in your Zeropoisa wallet.',
         });
       }
     } catch (_) {}

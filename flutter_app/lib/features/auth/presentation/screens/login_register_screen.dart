@@ -221,13 +221,44 @@ class _LoginRegisterScreenState extends State<LoginRegisterScreen> {
                               width: 56,
                               height: 56,
                               decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.16),
+                                gradient: const LinearGradient(
+                                  colors: [
+                                    Color(0xFF059669),
+                                    Color(0xFF1D4ED8),
+                                  ],
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                ),
                                 borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: const Color(0xFFFDE047),
+                                  width: 1.8,
+                                ),
                               ),
-                              child: const Icon(
-                                Icons.bolt_rounded,
-                                color: Color(0xFFFACC15),
-                                size: 34,
+                              child: const Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Text(
+                                    '₹0',
+                                    style: TextStyle(
+                                      color: Color(0xFFFDE047),
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w900,
+                                      height: 1.0,
+                                    ),
+                                  ),
+                                  SizedBox(height: 2),
+                                  Text(
+                                    'ZP',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w900,
+                                      letterSpacing: 1.2,
+                                      height: 1.0,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                             const SizedBox(width: 14),
@@ -236,7 +267,7 @@ class _LoginRegisterScreenState extends State<LoginRegisterScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'Recharge Expres',
+                                    'Zeropoisa',
                                     style: TextStyle(
                                       color: Colors.white,
                                       fontSize: 22,
@@ -245,7 +276,7 @@ class _LoginRegisterScreenState extends State<LoginRegisterScreen> {
                                   ),
                                   SizedBox(height: 3),
                                   Text(
-                                    'Fast Mobile, DTH & Bill Payments',
+                                    'Zero-Fee Mobile, DTH & Bill Payments',
                                     style: TextStyle(
                                       color: Color(0xFFDBEAFE),
                                       fontSize: 13,

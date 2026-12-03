@@ -355,7 +355,7 @@ interface RuntimeAdminSystemConfig {
 
 const DEFAULT_RUNTIME_ADMIN_CONFIG: RuntimeAdminSystemConfig = {
   ownerName: 'SANJIT BADYAKAR',
-  appName: 'Recharge Expres',
+  appName: 'Zeropoisa',
   tagline: 'Recharge • Pay • Enjoy',
   maintenanceMode: false,
   maintenanceMessage:
@@ -811,7 +811,7 @@ export default function App() {
     useState<string>('7011849201');
   const [transferAmount, setTransferAmount] = useState<string>('250');
   const [transferNote, setTransferNote] = useState<string>(
-    'Recharge Expres Wallet Transfer'
+    'Zeropoisa Wallet Transfer'
   );
   const [withdrawUpiOrBank, setWithdrawUpiOrBank] = useState<string>(
     'aarav@paytm'
@@ -950,7 +950,10 @@ export default function App() {
       if (hasEventBeenAnnounced(evt.eventId)) return;
 
       markEventAsAnnounced(evt.eventId);
-      playRechargeSuccessSound(celebrationPrefs);
+      playRechargeSuccessSound(celebrationPrefs, {
+        amount: evt.amount,
+        operatorName: evt.operatorName,
+      });
 
       if (celebrationPrefs.celebrationAnimation) {
         const formattedTime = evt.timestamp
@@ -1487,7 +1490,7 @@ export default function App() {
           } else {
             const newProfile: UserProfileData = {
               uid: user.uid,
-              displayName: user.displayName || 'Recharge Expres User',
+              displayName: user.displayName || 'Zeropoisa User',
               email: user.email || 'user@rechargeexpres.in',
               phone: '9811428900',
               role: 'customer',
@@ -2990,20 +2993,25 @@ export default function App() {
       <header className="sticky top-0 z-40 border-b border-blue-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-700 via-blue-600 to-purple-600 flex items-center justify-center text-white shadow-md shadow-blue-600/25">
-              <Zap className="w-5 h-5 fill-amber-300 text-amber-300" />
+            <div className="relative w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-600 via-blue-700 to-indigo-800 border border-amber-300/70 flex flex-col items-center justify-center text-white shadow-md shadow-blue-600/25">
+              <span className="text-[11px] font-black leading-none text-amber-300 tracking-tighter">
+                ₹0
+              </span>
+              <span className="text-[7px] font-black uppercase tracking-widest text-emerald-200 leading-none mt-0.5">
+                ZP
+              </span>
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-extrabold tracking-tight text-sm sm:text-base bg-gradient-to-r from-blue-800 via-blue-700 to-purple-700 dark:from-blue-400 dark:to-purple-400 bg-clip-text text-transparent">
-                  Recharge Expres
+                <span className="font-black tracking-tight text-sm sm:text-base bg-gradient-to-r from-blue-900 via-emerald-700 to-indigo-700 dark:from-amber-300 dark:via-emerald-300 dark:to-blue-300 bg-clip-text text-transparent">
+                  Zeropoisa
                 </span>
                 <span className="hidden md:inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
                   Owner: SANJIT BADYAKAR
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block">
-                Recharge • Pay • Enjoy · Mobile, Roffer, DTH, Bills & Paytm Wallet
+                Zeropoisa · Zero-Fee Mobile, Roffer, DTH, Bills &amp; Paytm Wallet
               </p>
             </div>
           </div>
@@ -3187,6 +3195,52 @@ export default function App() {
                 {scr.label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => {
+                const latestSuccess = transactions.find(
+                  (t) => String(t.status || '').toLowerCase() === 'success'
+                );
+                const previewAmt = latestSuccess ? latestSuccess.amount : 299;
+                const previewOp =
+                  latestSuccess?.operatorName ||
+                  String(selectedOperator || 'Jio').toUpperCase();
+                playRechargeSuccessSound(
+                  { ...celebrationPrefs, rechargeSuccessSound: true },
+                  { amount: previewAmt, operatorName: previewOp }
+                );
+                setActiveRechargePending(null);
+                setActiveRechargeFailed(null);
+                setActiveRechargeCelebration({
+                  eventId: `REX-TRAIN-PREVIEW-${Date.now()}`,
+                  txnRef: latestSuccess?.txnRef || 'REX18159329117',
+                  operatorRefId:
+                    latestSuccess?.operatorRefId ||
+                    'RC20261202084953849083267',
+                  serviceCategory:
+                    latestSuccess?.category || 'Mobile Recharge',
+                  operatorName: previewOp,
+                  targetIdentifier:
+                    latestSuccess?.targetIdentifier ||
+                    profile.phone ||
+                    '9101779375',
+                  circle: selectedCircle || 'Assam',
+                  amount: previewAmt,
+                  cashbackAmount:
+                    latestSuccess?.cashbackAmount ??
+                    Number((previewAmt * 0.02).toFixed(2)),
+                  planDescription:
+                    'Zeropoisa Superfast Verified Transaction',
+                  timestamp: new Date().toLocaleString('en-IN'),
+                  customerName: profile.displayName,
+                  updatedWalletBalance: profile.walletBalance,
+                });
+              }}
+              className="px-2.5 py-0.5 rounded-md font-black shrink-0 bg-gradient-to-r from-amber-400 to-emerald-400 text-slate-950 shadow-xs hover:brightness-105 cursor-pointer ml-auto"
+              title="Preview Zeropoisa Train Running Animation & Horn Sound"
+            >
+              🚆 Train Success
+            </button>
           </div>
 
           {/* Status Feedback Banner */}
@@ -3401,17 +3455,22 @@ export default function App() {
             <div className="p-3.5 space-y-3.5">
               {/* Brand Top Header matching Screen 1 */}
               <div className="flex items-center justify-between px-1 pt-1">
-                <div className="flex items-center gap-2">
-                  <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-blue-600 via-indigo-600 to-purple-600 flex items-center justify-center shadow-md shadow-blue-600/30">
-                    <Zap className="w-6 h-6 fill-amber-300 text-amber-300" />
+                <div className="flex items-center gap-2.5">
+                  <div className="relative w-10 h-10 rounded-2xl bg-gradient-to-br from-emerald-600 via-blue-700 to-indigo-800 border-2 border-amber-300/80 flex flex-col items-center justify-center shadow-md shadow-blue-600/30">
+                    <span className="text-xs font-black leading-none text-amber-300 tracking-tighter">
+                      ₹0
+                    </span>
+                    <span className="text-[7px] font-black uppercase tracking-widest text-white leading-none mt-0.5">
+                      ZP
+                    </span>
                   </div>
                   <div>
-                    <div className="flex items-baseline gap-1">
+                    <div className="flex items-baseline gap-0.5">
                       <span className="text-lg font-black tracking-tight text-blue-900 dark:text-white">
-                        Recharge
+                        Zero
                       </span>
-                      <span className="text-lg font-black tracking-tight text-rose-600 dark:text-rose-400">
-                        Expres
+                      <span className="text-lg font-black tracking-tight text-emerald-600 dark:text-emerald-400">
+                        poisa
                       </span>
                     </div>
                     <p className="text-[10px] font-bold text-slate-600 dark:text-slate-400 -mt-1">
@@ -6025,7 +6084,7 @@ export default function App() {
                 Owner Console · {adminSystemConfig.ownerName}
               </span>
               <h1 className="text-xl sm:text-2xl font-black mt-1">
-                Recharge Expres — Master Admin Control Center
+                Zeropoisa — Master Admin Control Center
               </h1>
               <p className="text-xs text-blue-200 mt-0.5">
                 Manage Users, Wallets, Primary/Backup/Roffer APIs, DTH Operators,
@@ -7407,7 +7466,7 @@ export default function App() {
                   Paytm Merchant Gateway ({gatewayConfig.environment})
                 </span>
                 <h3 className="text-base font-black mt-0.5">
-                  Add Money to Recharge Expres Wallet
+                  Add Money to Zeropoisa Wallet
                 </h3>
               </div>
               <button
@@ -7589,7 +7648,7 @@ export default function App() {
           <div className="bg-white dark:bg-slate-900 w-full max-w-md rounded-3xl p-5 border border-blue-200 dark:border-slate-700 shadow-2xl space-y-3 text-xs">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-black">
-                Recharge Expres Help & Support
+                Zeropoisa Help & Support
               </h3>
               <button
                 onClick={() => setShowSupportModal(false)}
@@ -7636,7 +7695,7 @@ export default function App() {
           <div className="bg-white dark:bg-slate-900 w-full max-w-4xl rounded-3xl p-4 border border-blue-200 dark:border-slate-700 shadow-2xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-black">
-                Recharge Expres — 6-Screen Visual Design Reference
+                Zeropoisa — 6-Screen Visual Design Reference
               </h3>
               <button
                 onClick={() => setShowMockupReferenceModal(false)}
@@ -7647,7 +7706,7 @@ export default function App() {
             </div>
             <img
               src={DESIGN_MOCKUP_6SCREENS}
-              alt="Recharge Expres 6-Screen Reference"
+              alt="Zeropoisa 6-Screen Reference"
               className="w-full max-h-[78vh] object-contain rounded-2xl border border-slate-200"
             />
           </div>

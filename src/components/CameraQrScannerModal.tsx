@@ -354,7 +354,7 @@ export const CameraQrScannerModal: React.FC<CameraQrScannerModalProps> = ({
                 Scan Wallet QR Code
               </h3>
               <p className="text-[10px] text-blue-200">
-                Point camera at any Recharge Expres @rexwallet QR
+                Point camera at any Zeropoisa @rexwallet QR
               </p>
             </div>
           </div>

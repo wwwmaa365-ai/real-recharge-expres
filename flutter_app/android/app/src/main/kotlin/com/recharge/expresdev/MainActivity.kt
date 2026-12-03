@@ -246,12 +246,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "playSuccessSound" -> {
-                        playToneSequence(
-                            listOf(
-                                Pair(ToneGenerator.TONE_PROP_BEEP, 130),
-                                Pair(ToneGenerator.TONE_PROP_ACK, 220)
-                            )
-                        )
+                        playExpressTrainSuccessAudio()
                         result.success(true)
                     }
                     "playFailedSound" -> {
@@ -298,6 +293,93 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                     networkEventSink = null
                 }
             })
+    }
+
+    /**
+     * Synthesizes the signature "RECHARGE EXPRES" Train Horn (dual-tone F#4+A4+C#5 chord),
+     * rhythmic track chug ("chuk-chuk-chuk"), and station-arrival celebration chime using
+     * Android AudioTrack PCM synthesis (with ToneGenerator fallback).
+     */
+    private fun playExpressTrainSuccessAudio() {
+        Thread {
+            try {
+                val sampleRate = 22050
+                val durationSec = 1.45
+                val totalSamples = (sampleRate * durationSec).toInt()
+                val pcm = ShortArray(totalSamples)
+
+                for (i in 0 until totalSamples) {
+                    val t = i.toDouble() / sampleRate
+                    var sample = 0.0
+
+                    // 1. Express Train Dual-Tone Horn Blasts (0.02..0.24s and 0.29..0.68s)
+                    val inBlast1 = t in 0.02..0.24
+                    val inBlast2 = t in 0.29..0.68
+                    if (inBlast1 || inBlast2) {
+                        val env = if (inBlast1) {
+                            Math.min(1.0, (t - 0.02) / 0.025) * Math.min(1.0, (0.24 - t) / 0.03)
+                        } else {
+                            Math.min(1.0, (t - 0.29) / 0.025) * Math.min(1.0, (0.68 - t) / 0.04)
+                        }
+                        val h1 = Math.sin(2.0 * Math.PI * 370.0 * t)
+                        val h2 = Math.sin(2.0 * Math.PI * 440.0 * t)
+                        val h3 = Math.sin(2.0 * Math.PI * 554.37 * t)
+                        val overtone = 0.35 * Math.sin(2.0 * Math.PI * 740.0 * t)
+                        sample += env * 0.24 * (h1 + 0.85 * h2 + 0.7 * h3 + overtone)
+                    }
+
+                    // 2. Track Chug Rhythm ("chuk-chuk-chuk-chuk" bursts every 0.11s)
+                    if (t in 0.04..1.18) {
+                        val chugPhase = (t - 0.04) % 0.105
+                        if (chugPhase < 0.055) {
+                            val chugEnv = Math.exp(-chugPhase * 42.0)
+                            val pseudoNoise = Math.sin(i * 12.9898) * 43758.5453
+                            val white = (pseudoNoise - Math.floor(pseudoNoise)) * 2.0 - 1.0
+                            sample += white * chugEnv * 0.22
+                        }
+                    }
+
+                    // 3. Station Arrival Success Chime Arpeggio (0.70..1.40s)
+                    val notes = doubleArrayOf(523.25, 659.25, 783.99, 1046.50, 1318.51, 1567.98)
+                    for (nIdx in notes.indices) {
+                        val nStart = 0.70 + nIdx * 0.075
+                        if (t >= nStart && t < nStart + 0.38) {
+                            val dt = t - nStart
+                            val env = Math.min(1.0, dt / 0.012) * Math.exp(-dt * 6.5)
+                            sample += env * 0.26 * Math.sin(2.0 * Math.PI * notes[nIdx] * t)
+                        }
+                    }
+
+                    val clamped = sample.coerceIn(-0.95, 0.95)
+                    pcm[i] = (clamped * Short.MAX_VALUE).toInt().toShort()
+                }
+
+                val track = android.media.AudioTrack(
+                    AudioManager.STREAM_MUSIC,
+                    sampleRate,
+                    android.media.AudioFormat.CHANNEL_OUT_MONO,
+                    android.media.AudioFormat.ENCODING_PCM_16BIT,
+                    pcm.size * 2,
+                    android.media.AudioTrack.MODE_STATIC
+                )
+                track.write(pcm, 0, pcm.size)
+                track.play()
+                mainHandler.postDelayed({
+                    try {
+                        track.stop()
+                        track.release()
+                    } catch (_: Throwable) {
+                    }
+                }, 1650L)
+            } catch (_: Throwable) {
+                playToneSequence(
+                    listOf(
+                        Pair(ToneGenerator.TONE_PROP_BEEP, 130),
+                        Pair(ToneGenerator.TONE_PROP_ACK, 220)
+                    )
+                )
+            }
+        }.start()
     }
 
     private fun playToneSequence(tones: List<Pair<Int, Int>>) {

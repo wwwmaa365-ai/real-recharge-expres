@@ -160,13 +160,16 @@ export function triggerHapticVibration(
 }
 
 /**
- * Plays a pleasant multi-layered Recharge Success Celebration Sound:
- * 1. Digital crystal chime arpeggio
- * 2. Warm major-9th celebration chord
- * 3. Gentle fireworks-style sparkle shimmer
+ * Plays the signature "RECHARGE EXPRES" Train Running & Celebration Sound:
+ * 1. Dual-tone Indian Express Locomotive Horn (F#4 + A4 + C#5 brass chord, two blasts)
+ * 2. High-speed railway track rhythm ("chuk-chuk-chuk-chuk" filtered white-noise pulses)
+ * 3. Digital crystal station-arrival chime arpeggio & celebration chord
  */
-export function playRechargeSuccessSound(prefs: CelebrationPreferences): void {
-  triggerHapticVibration([110, 50, 170], prefs);
+export function playRechargeSuccessSound(
+  prefs: CelebrationPreferences,
+  rechargeDetails?: { amount?: number; operatorName?: string }
+): void {
+  triggerHapticVibration([120, 60, 180, 50, 140], prefs);
 
   if (!prefs.rechargeSuccessSound || prefs.soundVolume <= 0.01) return;
   if (
@@ -182,13 +185,95 @@ export function playRechargeSuccessSound(prefs: CelebrationPreferences): void {
   try {
     const now = ctx.currentTime;
     const masterGain = ctx.createGain();
-    masterGain.gain.setValueAtTime(prefs.soundVolume * 0.42, now);
+    masterGain.gain.setValueAtTime(prefs.soundVolume * 0.46, now);
     masterGain.connect(ctx.destination);
 
-    // 1. Digital Success Chime Arpeggio (C5 -> E5 -> G5 -> B5 -> D6 -> G6)
+    // 1. Express Train Dual-Tone Horn (Two blasts: short + long express whistle)
+    const hornBlasts = [
+      { start: now + 0.02, duration: 0.22 },
+      { start: now + 0.29, duration: 0.42 },
+    ];
+    const hornFreqs = [370.0, 440.0, 554.37]; // F#4 + A4 + C#5 express locomotive horn chord
+    hornBlasts.forEach((blast) => {
+      hornFreqs.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+
+        osc.type = idx === 0 ? 'sawtooth' : 'triangle';
+        osc.frequency.setValueAtTime(freq * 0.985, blast.start);
+        osc.frequency.linearRampToValueAtTime(freq, blast.start + 0.04);
+        osc.frequency.setValueAtTime(freq, blast.start + blast.duration - 0.05);
+        osc.frequency.linearRampToValueAtTime(
+          freq * 0.97,
+          blast.start + blast.duration
+        );
+
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(1650, blast.start);
+
+        const peak = idx === 0 ? 0.22 : 0.18;
+        gain.gain.setValueAtTime(0.001, blast.start);
+        gain.gain.linearRampToValueAtTime(peak, blast.start + 0.03);
+        gain.gain.setValueAtTime(
+          peak * 0.9,
+          blast.start + blast.duration - 0.05
+        );
+        gain.gain.exponentialRampToValueAtTime(
+          0.0008,
+          blast.start + blast.duration
+        );
+
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(masterGain);
+
+        osc.start(blast.start);
+        osc.stop(blast.start + blast.duration + 0.02);
+      });
+    });
+
+    // 2. High-Speed Train Track Rhythm ("Chuk-Chuk-Chuk-Chuk" filtered noise puffs)
+    const bufferSize = Math.floor(ctx.sampleRate * 0.075);
+    const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const output = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      output[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.45));
+    }
+
+    const chugOffsets = [
+      0.04, 0.16, 0.28, 0.39, 0.49, 0.58, 0.67, 0.76, 0.85, 0.94, 1.03, 1.12,
+    ];
+    chugOffsets.forEach((offset, idx) => {
+      const start = now + offset;
+      const noise = ctx.createBufferSource();
+      noise.buffer = noiseBuffer;
+
+      const bandpass = ctx.createBiquadFilter();
+      bandpass.type = 'bandpass';
+      bandpass.frequency.setValueAtTime(
+        idx % 2 === 0 ? 720 : 920,
+        start
+      );
+      bandpass.Q.setValueAtTime(2.4, start);
+
+      const chugGain = ctx.createGain();
+      const accent = idx % 2 === 0 ? 0.22 : 0.14;
+      chugGain.gain.setValueAtTime(accent, start);
+      chugGain.gain.exponentialRampToValueAtTime(0.001, start + 0.07);
+
+      noise.connect(bandpass);
+      bandpass.connect(chugGain);
+      chugGain.connect(masterGain);
+
+      noise.start(start);
+      noise.stop(start + 0.075);
+    });
+
+    // 3. Digital Success Chime Arpeggio (C5 -> E5 -> G5 -> B5 -> D6 -> G6) at +0.68s
     const chimeNotes = [523.25, 659.25, 783.99, 987.77, 1174.66, 1567.98];
     chimeNotes.forEach((freq, idx) => {
-      const startTime = now + idx * 0.075;
+      const startTime = now + 0.68 + idx * 0.07;
       const osc = ctx.createOscillator();
       const noteGain = ctx.createGain();
 
@@ -197,56 +282,70 @@ export function playRechargeSuccessSound(prefs: CelebrationPreferences): void {
 
       noteGain.gain.setValueAtTime(0.001, startTime);
       noteGain.gain.linearRampToValueAtTime(0.32, startTime + 0.02);
-      noteGain.gain.exponentialRampToValueAtTime(0.0008, startTime + 0.65);
+      noteGain.gain.exponentialRampToValueAtTime(0.0008, startTime + 0.62);
 
       osc.connect(noteGain);
       noteGain.connect(masterGain);
 
       osc.start(startTime);
-      osc.stop(startTime + 0.68);
+      osc.stop(startTime + 0.65);
     });
 
-    // 2. Warm Harmonic Pad Resolution Chord at +0.38s
+    // 4. Warm Harmonic Pad Resolution Chord at +1.05s
     const chordFreqs = [523.25, 659.25, 783.99, 1046.5];
     chordFreqs.forEach((freq) => {
-      const start = now + 0.38;
+      const start = now + 1.05;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, start);
 
       gain.gain.setValueAtTime(0.001, start);
-      gain.gain.linearRampToValueAtTime(0.14, start + 0.06);
-      gain.gain.exponentialRampToValueAtTime(0.0005, start + 1.15);
+      gain.gain.linearRampToValueAtTime(0.15, start + 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.0005, start + 1.05);
 
       osc.connect(gain);
       gain.connect(masterGain);
 
       osc.start(start);
-      osc.stop(start + 1.18);
+      osc.stop(start + 1.08);
     });
 
-    // 3. Celebratory Fireworks Sparkle Shimmer (high bell sparkles)
-    const sparkleFreqs = [2093.0, 2637.02, 3135.96, 2349.32, 3520.0];
-    sparkleFreqs.forEach((freq, idx) => {
-      const start = now + 0.45 + idx * 0.085;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, start);
-      osc.frequency.exponentialRampToValueAtTime(freq * 1.06, start + 0.22);
-
-      gain.gain.setValueAtTime(0.001, start);
-      gain.gain.linearRampToValueAtTime(0.11, start + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0005, start + 0.25);
-
-      osc.connect(gain);
-      gain.connect(masterGain);
-
-      osc.start(start);
-      osc.stop(start + 0.27);
-    });
+    // 5. Optional Voice Announcement after train horn & chime
+    if (
+      prefs.walletCreditVoice &&
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window
+    ) {
+      setTimeout(() => {
+        try {
+          window.speechSynthesis.cancel();
+          const selectedVoice = selectPreferredVoice(prefs.voiceLanguage);
+          const cleanAmt =
+            rechargeDetails?.amount && rechargeDetails.amount > 0
+              ? Math.round(rechargeDetails.amount)
+              : null;
+          const opName = rechargeDetails?.operatorName || '';
+          const msg =
+            prefs.voiceLanguage === 'hi-IN'
+              ? cleanAmt
+                ? `ज़ीरोपैसा एक्सप्रेस! आपका ${cleanAmt} रुपये का ${opName} रीचार्ज सफल हो गया है।`
+                : 'ज़ीरोपैसा एक्सप्रेस! आपका रीचार्ज सफल हो गया है।'
+              : cleanAmt
+                ? `Zeropoisa Expres! Your ${opName} recharge of ${cleanAmt} rupees is successful.`
+                : 'Zeropoisa Expres! Your recharge is successful.';
+          const utter = new SpeechSynthesisUtterance(msg);
+          if (selectedVoice) utter.voice = selectedVoice;
+          utter.lang = prefs.voiceLanguage === 'hi-IN' ? 'hi-IN' : 'en-IN';
+          utter.volume = Math.max(0, Math.min(1, prefs.soundVolume));
+          utter.pitch = 1.05;
+          utter.rate = 1.0;
+          window.speechSynthesis.speak(utter);
+        } catch {
+          // Ignore TTS errors
+        }
+      }, 1150);
+    }
   } catch {
     // Graceful fallback if audio context is restricted
   }
@@ -692,7 +791,7 @@ export function generateReceiptPngBlob(
     ctx.fillStyle = '#FBBF24';
     ctx.font = 'bold 14px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('RECHARGE EXPRES • OFFICIAL PAYMENT RECEIPT', width / 2, cardY + 42);
+    ctx.fillText('ZEROPOISA • OFFICIAL PAYMENT RECEIPT', width / 2, cardY + 42);
 
     ctx.fillStyle = '#FFFFFF';
     ctx.font = 'bold 30px sans-serif';
@@ -767,7 +866,7 @@ export function generateReceiptPngBlob(
     ctx.fillStyle = '#475569';
     ctx.font = 'bold 13px sans-serif';
     ctx.fillText(
-      'Thank you for using Recharge Expres • Verified Backend Transaction',
+      'Thank you for using Zeropoisa • Verified Backend Transaction',
       width / 2,
       cardY + cardH - 26
     );

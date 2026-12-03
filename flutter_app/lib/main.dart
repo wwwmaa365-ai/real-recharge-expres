@@ -163,7 +163,7 @@ class _RechargeExpresAppState extends State<RechargeExpresApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Recharge Expres',
+      title: 'Zeropoisa',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
@@ -218,7 +218,7 @@ class RechargeExpresSplashScreen extends StatelessWidget {
             colors: [
               Color(0xFF0A2E6E),
               Color(0xFF1D4ED8),
-              Color(0xFF5B21B6),
+              Color(0xFF065F46),
             ],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
@@ -239,23 +239,47 @@ class RechargeExpresSplashScreen extends StatelessWidget {
                   width: 88,
                   height: 88,
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.15),
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF059669), Color(0xFF1D4ED8)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
                     borderRadius: BorderRadius.circular(24),
                     border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.35),
-                      width: 2,
+                      color: const Color(0xFFFDE047),
+                      width: 2.5,
                     ),
                   ),
-                  child: const Icon(
-                    Icons.bolt_rounded,
-                    color: Color(0xFFFACC15),
-                    size: 50,
+                  child: const Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        '₹0',
+                        style: TextStyle(
+                          color: Color(0xFFFDE047),
+                          fontSize: 30,
+                          fontWeight: FontWeight.w900,
+                          height: 1.0,
+                        ),
+                      ),
+                      SizedBox(height: 3),
+                      Text(
+                        'ZP',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 1.8,
+                          height: 1.0,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
               const SizedBox(height: 18),
               const Text(
-                'Recharge Expres',
+                'Zeropoisa',
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: 28,
@@ -265,7 +289,7 @@ class RechargeExpresSplashScreen extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               const Text(
-                'Fast Mobile, DTH & BBPS Bill Payments',
+                'Zero-Fee Mobile, DTH & BBPS Bill Payments',
                 style: TextStyle(
                   color: Color(0xFFBFDBFE),
                   fontSize: 14,

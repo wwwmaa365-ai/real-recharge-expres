@@ -468,7 +468,7 @@ export const WalletQrCodeCard: React.FC<WalletQrCodeCardProps> = ({
       ctx.fillStyle = '#93C5FD';
       ctx.font = '14px sans-serif';
       ctx.fillText(
-        'Scan in Recharge Expres App to Send Money Instantly',
+        'Scan in Zeropoisa App to Send Money Instantly',
         width / 2,
         696
       );
@@ -490,8 +490,8 @@ export const WalletQrCodeCard: React.FC<WalletQrCodeCardProps> = ({
    */
   const handleShareQrImage = async () => {
     setIsSharing(true);
-    const shareTitle = `Recharge Expres Wallet QR - ${activeIdentity.displayName}`;
-    const shareText = `Pay or transfer to ${activeIdentity.displayName} on Recharge Expres.\nWallet Address: ${activeIdentity.walletAddress}\nWallet ID: ${activeIdentity.walletId}${
+    const shareTitle = `Zeropoisa Wallet QR - ${activeIdentity.displayName}`;
+    const shareText = `Pay or transfer to ${activeIdentity.displayName} on Zeropoisa.\nWallet Address: ${activeIdentity.walletAddress}\nWallet ID: ${activeIdentity.walletId}${
       parsedReqAmount ? `\nRequested Amount: ₹${parsedReqAmount.toFixed(2)}` : ''
     }${requestNote.trim() ? `\nNote: ${requestNote.trim()}` : ''}\nURI: ${qrPayloadUri}`;
 
@@ -605,7 +605,7 @@ export const WalletQrCodeCard: React.FC<WalletQrCodeCardProps> = ({
           <div class="qr-wrap">
             <img src="${merchantConfig.qrImagePath}" alt="Merchant QR" style="max-width:260px;border-radius:16px;" />
           </div>
-          <p class="footer">Recharge Expres • Verified Wallet Load QR</p>
+          <p class="footer">Zeropoisa • Verified Wallet Load QR</p>
         </div>
       `
       : `
@@ -628,7 +628,7 @@ export const WalletQrCodeCard: React.FC<WalletQrCodeCardProps> = ({
               ? `<p class="note">Note: ${requestNote.trim()}</p>`
               : ''
           }
-          <p class="footer">Scan in Recharge Expres App for Instant Zero-Fee Wallet Transfer</p>
+          <p class="footer">Scan in Zeropoisa App for Instant Zero-Fee Wallet Transfer</p>
         </div>
       `;
 
@@ -637,7 +637,7 @@ export const WalletQrCodeCard: React.FC<WalletQrCodeCardProps> = ({
       <html>
         <head>
           <meta charset="utf-8" />
-          <title>Recharge Expres Wallet QR - ${activeIdentity.displayName}</title>
+          <title>Zeropoisa Wallet QR - ${activeIdentity.displayName}</title>
           <style>
             * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
             body { margin: 0; padding: 24px; display: flex; justify-content: center; align-items: center; background: #ffffff; color: #0f172a; }
@@ -783,7 +783,7 @@ export const WalletQrCodeCard: React.FC<WalletQrCodeCardProps> = ({
               </div>
             </div>
 
-            {/* Crisp SVG QR Code Matrix with Center Recharge Expres Badge */}
+            {/* Crisp SVG QR Code Matrix with Center Zeropoisa Badge */}
             <div className="relative bg-white p-3.5 rounded-2xl w-52 h-52 mx-auto shadow-xl border-4 border-blue-300/40 flex items-center justify-center">
               <svg
                 viewBox="0 0 29 29"

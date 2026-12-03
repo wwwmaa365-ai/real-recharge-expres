@@ -289,8 +289,8 @@ class NoInternetConnectionSheet extends StatelessWidget {
                 const SizedBox(height: 8),
                 Text(
                   service.hasInternet
-                      ? 'Your connection is back online. Syncing Recharge Expres wallet & transactions...'
-                      : 'We could not reach the internet over Wi-Fi or Mobile Data. Recharge Expres will automatically reconnect as soon as your signal returns.',
+                      ? 'Your connection is back online. Syncing Zeropoisa wallet & transactions...'
+                      : 'We could not reach the internet over Wi-Fi or Mobile Data. Zeropoisa will automatically reconnect as soon as your signal returns.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13.5,
